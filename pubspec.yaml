@@ -1,0 +1,29 @@
+name: mpp_viewer
+description: ProjectLens — Microsoft Project 文件查看器，Flutter 欢迎页、甘特图与任务表。
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  desktop_drop: ^0.8.4
+  file_picker: ^13.4.1
+  xml: ^7.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-Regular.otf
+        - asset: assets/fonts/NotoSansSC-Bold.otf
+          weight: 700

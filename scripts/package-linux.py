@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Create a relocatable Flutter Linux bundle and a Debian desktop package."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+BUNDLE = ROOT / 'build/linux/x64/release/bundle'
+DIST = ROOT / 'dist'
+version_match = re.search(r'^version:\s*([^+\s]+)', (ROOT / 'pubspec.yaml').read_text(), re.M)
+if version_match is None:
+    raise SystemExit('pubspec.yaml 未提供版本号。')
+VERSION = version_match.group(1)
+if platform.machine() != 'x86_64':
+    raise SystemExit('此打包配置面向 Linux x86_64。')
+if not (BUNDLE / 'mpp_viewer').is_file():
+    raise SystemExit('请先运行 flutter build linux --release。')
+DIST.mkdir(exist_ok=True)
+PORTABLE = DIST / f'ProjectLens-{VERSION}-linux-x64'
+shutil.copytree(BUNDLE, PORTABLE, dirs_exist_ok=True)
+(PORTABLE / 'projectlens').write_text('''#!/bin/sh
+set -eu
+APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+exec "$APP_DIR/mpp_viewer" "$@"
+''')
+(PORTABLE / 'projectlens').chmod(0o755)
+shutil.copy2(ROOT / 'LICENSE', PORTABLE / 'LICENSE')
+shutil.copy2(ROOT / 'assets/fonts/LICENSE.txt', PORTABLE / 'FONT-LICENSE.txt')
+shutil.copy2(ROOT / 'web/icons/Icon-512.png', PORTABLE / 'projectlens.png')
+shutil.copy2(ROOT / 'assets/examples/sample-project.xml', PORTABLE / 'sample-project.xml')
+(PORTABLE / 'README.txt').write_text(f'''ProjectLens {VERSION} — Linux x86_64 桌面版
+
+本包在 Ubuntu 26.04 x86_64 上构建和启动验证。
+运行 ./projectlens，无需 Flutter SDK，不需要管理员权限。
+可在文件管理器中双击 projectlens；若系统不允许执行脚本，使用终端运行。
+请保留 mpp_viewer、lib、data 的相对目录，不要只复制可执行文件。
+
+进入软件后点击「查看示例项目」体验甘特图和任务表。
+选择 sample-project.xml 可验证文件导入。
+目前支持 XML（MSPDI）；MPP / MPT / MPX 二进制解析尚未接入。
+程序只读，不会修改或上传项目文件。
+
+运行需要系统 GTK 3、GLib 和图形驱动，版本最低要求见 .deb 的 Depends。
+此包仅验证当前 Ubuntu 26.04，不保证旧版 Linux 发行版兼容。
+''')
+
+# Fail early if any library is unresolved using the system runtime, not cached dev libraries.
+env = os.environ.copy()
+env.pop('LD_LIBRARY_PATH', None)
+for binary in [PORTABLE / 'mpp_viewer', *sorted((PORTABLE / 'lib').glob('*.so'))]:
+    result = subprocess.run(['ldd', str(binary)], text=True, capture_output=True, env=env)
+    if 'not found' in result.stdout + result.stderr:
+        raise SystemExit(f'运行库缺失：{binary}\n{result.stdout}{result.stderr}')
+
+DEB = DIST / f'projectlens_{VERSION}_amd64.deb'
+with tempfile.TemporaryDirectory(prefix='projectlens-deb-') as temp:
+    work = Path(temp)
+    stage = work / 'package'
+    app = stage / 'opt/projectlens'
+    shutil.copytree(PORTABLE, app)
+    (stage / 'DEBIAN').mkdir()
+    (stage / 'usr/bin').mkdir(parents=True)
+    (stage / 'usr/bin/projectlens').write_text('#!/bin/sh\nexec /opt/projectlens/projectlens "$@"\n')
+    (stage / 'usr/bin/projectlens').chmod(0o755)
+    desktop_dir = stage / 'usr/share/applications'
+    desktop_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / 'packaging/com.projectlens.mpp_viewer.desktop', desktop_dir)
+    icons = stage / 'usr/share/icons/hicolor/512x512/apps'
+    icons.mkdir(parents=True)
+    shutil.copy2(ROOT / 'web/icons/Icon-512.png', icons / 'projectlens.png')
+    docs = stage / 'usr/share/doc/projectlens'
+    docs.mkdir(parents=True)
+    shutil.copy2(ROOT / 'LICENSE', docs / 'copyright')
+    if shutil.which('desktop-file-validate'):
+        subprocess.run(['desktop-file-validate', str(desktop_dir / 'com.projectlens.mpp_viewer.desktop')], check=True)
+
+    (work / 'debian').mkdir()
+    (work / 'debian/control').write_text('''Source: projectlens
+Section: utils
+Priority: optional
+Maintainer: ProjectLens Maintainers <noreply@projectlens.local>
+
+Package: projectlens
+Architecture: amd64
+Description: Read-only Microsoft Project file viewer
+''')
+    binaries = [app / 'mpp_viewer', *sorted((app / 'lib').glob('*.so'))]
+    result = subprocess.run(['dpkg-shlibdeps', '-O', '--ignore-missing-info', '--warnings=0',
+                             '-l' + str(app / 'lib'), *map(str, binaries)],
+                            cwd=work, text=True, capture_output=True, env=env, check=True)
+    dependency_match = re.search(r'^shlibs:Depends=(.+)$', result.stdout, re.M)
+    if dependency_match is None:
+        raise SystemExit('无法生成 .deb 运行依赖。')
+    dependencies = dependency_match.group(1)
+    installed_size = sum(p.stat().st_size for p in stage.rglob('*') if p.is_file()) // 1024
+    (stage / 'DEBIAN/control').write_text(f'''Package: projectlens
+Version: {VERSION}
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: ProjectLens Maintainers <noreply@projectlens.local>
+Installed-Size: {installed_size}
+Depends: {dependencies}
+Description: ProjectLens read-only Microsoft Project file viewer
+ Flutter desktop app with welcome page, Gantt chart, and task table.
+ Supports local Microsoft Project XML (MSPDI) import and CSV export.
+''')
+    checksums = []
+    for path in sorted(stage.rglob('*')):
+        if path.is_file() and 'DEBIAN' not in path.relative_to(stage).parts:
+            checksums.append(f'{hashlib.md5(path.read_bytes()).hexdigest()}  {path.relative_to(stage)}')
+    (stage / 'DEBIAN/md5sums').write_text('\n'.join(checksums) + '\n')
+    subprocess.run(['dpkg-deb', '--root-owner-group', '-Zxz', '--build', str(stage), str(DEB)], check=True)
+
+ARCHIVE = DIST / f'ProjectLens-{VERSION}-linux-x64.tar.gz'
+with tarfile.open(ARCHIVE, 'w:gz') as archive:
+    archive.add(PORTABLE, arcname=PORTABLE.name)
+(DIST / 'SHA256SUMS').write_text(''.join(
+    f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n'
+    for path in [ARCHIVE, DEB]
+))
+(DIST / 'build-info.json').write_text(json.dumps({
+    'application': 'ProjectLens', 'version': VERSION,
+    'platform': platform.platform(), 'architecture': 'x86_64',
+    'portable': PORTABLE.name, 'archive': ARCHIVE.name, 'deb': DEB.name,
+    'runtime_dependencies': dependencies,
+}, ensure_ascii=False, indent=2) + '\n')
+for path in [PORTABLE / 'projectlens', ARCHIVE, DEB]:
+    print(path)

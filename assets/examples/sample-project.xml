@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project xmlns="http://schemas.microsoft.com/project">
+  <Name>网站改版项目</Name>
+  <Resources>
+    <Resource><UID>1</UID><Name>张涛</Name></Resource>
+    <Resource><UID>2</UID><Name>李娜</Name></Resource>
+  </Resources>
+  <Tasks>
+    <Task><UID>1</UID><ID>1</ID><Name>设计阶段</Name><OutlineLevel>1</OutlineLevel><Summary>1</Summary><Start>2026-12-01T09:00:00</Start><Finish>2026-12-14T18:00:00</Finish><PercentComplete>50</PercentComplete></Task>
+    <Task><UID>2</UID><ID>2</ID><Name>需求梳理</Name><OutlineLevel>2</OutlineLevel><Start>2026-12-01T09:00:00</Start><Finish>2026-12-07T18:00:00</Finish><PercentComplete>100</PercentComplete></Task>
+    <Task><UID>3</UID><ID>3</ID><Name>界面设计</Name><OutlineLevel>2</OutlineLevel><Start>2026-12-08T09:00:00</Start><Finish>2026-12-14T18:00:00</Finish><PercentComplete>0</PercentComplete><Critical>1</Critical><PredecessorLink><PredecessorUID>2</PredecessorUID></PredecessorLink><Notes>首页与项目详情页</Notes></Task>
+    <Task><UID>4</UID><ID>4</ID><Name>设计评审</Name><OutlineLevel>1</OutlineLevel><Milestone>1</Milestone><Start>2026-12-14T18:00:00</Start><Finish>2026-12-14T18:00:00</Finish><PercentComplete>0</PercentComplete><PredecessorLink><PredecessorUID>3</PredecessorUID></PredecessorLink></Task>
+  </Tasks>
+  <Assignments>
+    <Assignment><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID></Assignment>
+    <Assignment><TaskUID>3</TaskUID><ResourceUID>2</ResourceUID></Assignment>
+  </Assignments>
+</Project>
