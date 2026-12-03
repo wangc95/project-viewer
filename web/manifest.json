@@ -1,6 +1,6 @@
 {
-  "name": "ProjectLens",
-  "short_name": "ProjectLens",
+  "name": "ProjectViewer",
+  "short_name": "ProjectViewer",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#F5F6FA",

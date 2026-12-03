@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
 import '../widgets/design_system.dart';
+import '../widgets/window_controls.dart';
 import 'gantt_view.dart';
 import 'task_table_view.dart';
 
@@ -19,9 +20,11 @@ class WorkspaceScreen extends StatefulWidget {
     required this.project,
     required this.onHome,
     required this.onPick,
+    this.showWindowControls = false,
   });
   final Project project;
   final VoidCallback onHome, onPick;
+  final bool showWindowControls;
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
@@ -163,75 +166,82 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 
   Widget _applicationBar() => LayoutBuilder(
-    builder: (context, constraints) => Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: LensColors.border)),
-      ),
-      child: Row(
-        children: [
-          Brand(onTap: widget.onHome, compact: constraints.maxWidth < 600),
-          const SizedBox(width: 16),
-          Container(width: 1, height: 24, color: LensColors.border),
-          const SizedBox(width: 16),
-          const Icon(
-            Icons.description_outlined,
-            size: 18,
-            color: LensColors.primary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Tooltip(
-              message: widget.project.name,
-              child: Text(
-                widget.project.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+    builder: (context, constraints) => WindowDragRegion(
+      enabled: widget.showWindowControls,
+      child: Container(
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(bottom: BorderSide(color: LensColors.border)),
+        ),
+        child: Row(
+          children: [
+            Brand(onTap: widget.onHome, compact: constraints.maxWidth < 600),
+            const SizedBox(width: 16),
+            Container(width: 1, height: 24, color: LensColors.border),
+            const SizedBox(width: 16),
+            const Icon(
+              Icons.description_outlined,
+              size: 18,
+              color: LensColors.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Tooltip(
+                message: widget.project.name,
+                child: Text(
+                  widget.project.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          const LensBadge(
-            '只读',
-            color: LensColors.text,
-            background: Color(0xFFF1F3F9),
-          ),
-          if (constraints.maxWidth > 950 && widget.project.isDemo) ...[
             const SizedBox(width: 8),
-            const LensBadge('示例项目'),
-          ],
-          const SizedBox(width: 16),
-          Tooltip(
-            message: '打开其他文件',
-            child: LensButton(
-              '',
-              icon: Icons.folder_open_outlined,
-              onPressed: widget.onPick,
+            const LensBadge(
+              '只读',
+              color: LensColors.text,
+              background: Color(0xFFF1F3F9),
             ),
-          ),
-          if (constraints.maxWidth > 700) ...[
+            if (constraints.maxWidth > 950 && widget.project.isDemo) ...[
+              const SizedBox(width: 8),
+              const LensBadge('示例项目'),
+            ],
+            const SizedBox(width: 16),
+            Tooltip(
+              message: '打开其他文件',
+              child: LensButton(
+                '',
+                icon: Icons.folder_open_outlined,
+                onPressed: widget.onPick,
+              ),
+            ),
+            if (constraints.maxWidth > 700) ...[
+              const SizedBox(width: 8),
+              LensButton(
+                view == ProjectView.table ? '导出表格' : '导出',
+                icon: Icons.file_download_outlined,
+                onPressed: _export,
+              ),
+            ],
             const SizedBox(width: 8),
-            LensButton(
-              view == ProjectView.table ? '导出表格' : '导出',
-              icon: Icons.file_download_outlined,
-              onPressed: _export,
+            Tooltip(
+              message: '返回欢迎页',
+              child: LensButton(
+                '',
+                icon: Icons.home_outlined,
+                onPressed: widget.onHome,
+              ),
             ),
+            if (widget.showWindowControls) ...[
+              const SizedBox(width: 8),
+              const WindowControls(),
+            ],
           ],
-          const SizedBox(width: 8),
-          Tooltip(
-            message: '返回欢迎页',
-            child: LensButton(
-              '',
-              icon: Icons.home_outlined,
-              onPressed: widget.onHome,
-            ),
-          ),
-        ],
+        ),
       ),
     ),
   );
@@ -356,12 +366,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
           const SizedBox(width: 8),
           Tooltip(
-            message: widget.project.isDemo ? '显示示例计划基线' : '当前 XML 导入尚未读取基线数据',
+            message: widget.project.isDemo
+                ? '显示示例计划基线'
+                : widget.project.hasBaseline
+                ? '显示项目保存的基线'
+                : '此项目不包含可用基线',
             child: _toggle(
               '基线对比',
               baseline,
               LensColors.text,
-              widget.project.isDemo
+              widget.project.hasBaseline
                   ? () => setState(() => baseline = !baseline)
                   : null,
             ),

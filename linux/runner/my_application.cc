@@ -2,6 +2,8 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include <cstring>
+
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -11,13 +13,61 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// Handles the custom Flutter title bar controls after GTK decorations are hidden.
+static void window_method_call_cb(FlMethodChannel* channel,
+                                  FlMethodCall* method_call,
+                                  gpointer user_data) {
+  (void)channel;
+  GtkWindow* window = GTK_WINDOW(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  g_autoptr(FlValue) result = nullptr;
+
+  if (std::strcmp(method, "minimize") == 0) {
+    gtk_window_iconify(window);
+  } else if (std::strcmp(method, "toggleMaximize") == 0) {
+    const gboolean maximize = !gtk_window_is_maximized(window);
+    if (maximize) {
+      gtk_window_maximize(window);
+    } else {
+      gtk_window_unmaximize(window);
+    }
+    result = fl_value_new_bool(maximize);
+  } else if (std::strcmp(method, "isMaximized") == 0) {
+    result = fl_value_new_bool(gtk_window_is_maximized(window));
+  } else if (std::strcmp(method, "close") == 0) {
+    g_autoptr(FlValue) close_result = fl_value_new_null();
+    fl_method_call_respond_success(method_call, close_result, nullptr);
+    gtk_window_close(window);
+    return;
+  } else if (std::strcmp(method, "startDrag") == 0) {
+    GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+    GdkSeat* seat = gdk_display_get_default_seat(display);
+    GdkDevice* pointer = seat != nullptr ? gdk_seat_get_pointer(seat) : nullptr;
+    if (pointer != nullptr) {
+      gint root_x = 0;
+      gint root_y = 0;
+      gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+      gtk_window_begin_move_drag(window, 1, root_x, root_y, GDK_CURRENT_TIME);
+    }
+  } else {
+    fl_method_call_respond_error(method_call, "not_implemented",
+                                 "Unknown window action", nullptr, nullptr);
+    return;
+  }
+
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond_success(method_call, result, &error)) {
+    g_warning("Failed to respond to window action: %s", error->message);
+  }
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 
   // Test the actual native renderer without opening a window on the user's desktop.
-  if (g_strcmp0(g_getenv("PROJECTLENS_SMOKE_TEST"), "1") == 0) {
-    g_print("PROJECTLENS_FIRST_FRAME_RENDERED\n");
+  if (g_strcmp0(g_getenv("PROJECTVIEWER_SMOKE_TEST"), "1") == 0) {
+    g_print("PROJECTVIEWER_FIRST_FRAME_RENDERED\n");
     g_timeout_add(300, [](gpointer app) -> gboolean {
       g_application_quit(G_APPLICATION(app));
       return G_SOURCE_REMOVE;
@@ -32,6 +82,7 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1440, 1018);
+  gtk_window_set_decorated(window, FALSE);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -42,7 +93,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "ProjectLens");
+  gtk_window_set_title(window, "ProjectViewer");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -64,6 +115,17 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  g_autoptr(FlStandardMethodCodec) window_codec =
+      fl_standard_method_codec_new();
+  FlMethodChannel* window_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "projectviewer/window", FL_METHOD_CODEC(window_codec));
+  fl_method_channel_set_method_call_handler(window_channel,
+                                            window_method_call_cb, window,
+                                            nullptr);
+  g_object_set_data_full(G_OBJECT(window), "projectviewer-window-channel",
+                         window_channel, g_object_unref);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

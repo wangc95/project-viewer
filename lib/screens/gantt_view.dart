@@ -116,6 +116,7 @@ class _GanttViewState extends State<GanttView> {
                                       start: widget.project.start,
                                       weekWidth: weekWidth,
                                       highlight: widget.critical,
+                                      demo: widget.project.isDemo,
                                     ),
                                   ),
                                 ),
@@ -314,7 +315,10 @@ class _GanttViewState extends State<GanttView> {
         task.start.difference(widget.project.start).inDays / 7 * weekWidth;
     final barWidth = math.max(
       8.0,
-      (task.finish.difference(task.start).inDays + 3) / 7 * weekWidth,
+      (task.finish.difference(task.start).inDays +
+              (widget.project.isDemo ? 3 : 1)) /
+          7 *
+          weekWidth,
     );
     final color = task.critical && widget.critical
         ? LensColors.red
@@ -338,12 +342,30 @@ class _GanttViewState extends State<GanttView> {
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(child: CustomPaint(painter: GridPainter(weekWidth))),
-          if (widget.baseline && !task.milestone)
+          if (widget.baseline &&
+              !task.milestone &&
+              (widget.project.isDemo || task.hasBaseline))
             Positioned(
-              left: left,
+              left: task.hasBaseline
+                  ? task.baselineStart!
+                            .difference(widget.project.start)
+                            .inDays /
+                        7 *
+                        weekWidth
+                  : left,
               top: 27,
               child: Container(
-                width: barWidth * .88,
+                width: task.hasBaseline
+                    ? math.max(
+                        3.0,
+                        (task.baselineFinish!
+                                    .difference(task.baselineStart!)
+                                    .inDays +
+                                1) /
+                            7 *
+                            weekWidth,
+                      )
+                    : barWidth * .88,
                 height: 3,
                 decoration: BoxDecoration(
                   color: const Color(0xFFB4BCCF),
@@ -436,28 +458,48 @@ class DependencyPainter extends CustomPainter {
     required this.start,
     required this.weekWidth,
     required this.highlight,
+    this.demo = false,
   });
   final List<ProjectTask> tasks;
   final DateTime start;
   final double weekWidth;
-  final bool highlight;
+  final bool highlight, demo;
   @override
   void paint(Canvas canvas, Size size) {
     final index = {for (var i = 0; i < tasks.length; i++) tasks[i].id: i};
     for (var i = 0; i < tasks.length; i++) {
       final task = tasks[i];
       if (task.summary) continue;
-      for (final raw in task.predecessor.split(',')) {
-        final id = int.tryParse(raw.trim());
-        final prev = index[id];
+      for (final link in task.links) {
+        final prev = index[link.id];
         if (prev == null || tasks[prev].summary) continue;
         final source = tasks[prev];
+        final fromStart =
+            link.type == 'START_START' || link.type == 'START_FINISH';
+        final toFinish =
+            link.type == 'FINISH_FINISH' || link.type == 'START_FINISH';
         final x1 =
-            (source.finish.difference(start).inDays +
-                (source.milestone ? 0 : 3)) /
+            (fromStart
+                ? source.start.difference(start).inDays
+                : source.finish.difference(start).inDays +
+                      (source.milestone
+                          ? 0
+                          : demo
+                          ? 3
+                          : 1)) /
             7 *
             weekWidth;
-        final x2 = task.start.difference(start).inDays / 7 * weekWidth;
+        final x2 =
+            (toFinish
+                ? task.finish.difference(start).inDays +
+                      (task.milestone
+                          ? 0
+                          : demo
+                          ? 3
+                          : 1)
+                : task.start.difference(start).inDays) /
+            7 *
+            weekWidth;
         final y1 = prev * 34.0 + 17, y2 = i * 34.0 + 17;
         final paint = Paint()
           ..color = task.critical && highlight

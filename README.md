@@ -1,4 +1,4 @@
-# ProjectLens · mpp-viewer
+# ProjectViewer · mpp-viewer
 
 基于 Flutter 的 Microsoft Project 文件查看器。按 Calicat 设计实现欢迎页、甘特图和任务表，适用于桌面窗口，同时支持窄屏横向滚动。
 
@@ -6,7 +6,7 @@
 
 ## 运行
 
-使用 **Flutter 3.50.1 / Dart 3.14 或更新版本**。项目使用 Flutter 新版独立的 `material_ui` 组件库，已生成 Web 与 Linux 工程。
+使用 **Flutter 3.50.1 / Dart 3.14 或更新版本**。项目使用 Flutter 新版独立的 `material_ui` 组件库，已生成 Web、Linux 与 Windows 桌面工程。
 
 ```bash
 flutter pub get
@@ -16,36 +16,42 @@ flutter run -d chrome
 Linux 桌面版已在 Ubuntu 26.04 x86_64 上完成 Release 构建和原生首帧渲染验证。开发构建需要 Clang、pkg-config 和 GTK 3 开发库，可运行：
 
 ```bash
+./scripts/build-mpp-parser.sh
 flutter run -d linux
 ```
 
-本次开发环境的 Flutter SDK 位于 `/home/wangc/.cache/projectlens-flutter`。如果 `flutter` 尚未加入 PATH，可以使用：
-
-```bash
-/home/wangc/.cache/projectlens-flutter/bin/flutter run -d chrome
-```
+确保 Flutter SDK 的 `bin` 目录已加入 `PATH`，然后可直接运行 `flutter` 命令。
 
 进入应用后点击「查看示例项目」，即可体验甘特图、任务表和任务详情。示例日期沿用设计稿中的 2026 年 3 月至 7 月，不代表当前项目状态。
 
+## Tag 发布与安装包
+
+推送版本 tag（例如 `v0.2.0`）会自动校验它与 `pubspec.yaml` 版本一致，并在 GitHub Actions 的 x64 runner 上构建 Linux 和 Windows 桌面包。两个平台构建成功后，工作流会创建或更新对应的 GitHub Release 并上传安装包及 SHA-256 校验文件。
+
+- Linux：`.deb` 安装包与便携版 `.tar.gz`。
+- Windows：Inno Setup 安装程序 `.exe` 与便携版 `.zip`；均包含本地 MPP 解析器和对应平台的 Java 运行时。
+
+手动构建 Windows 安装包需要 Windows x64、Flutter 3.50.1、JDK 21、Maven、Python 3 和 Inno Setup 6：先运行 `scripts/build-mpp-parser.ps1`，再执行 `flutter build windows --release` 与 `scripts/package-windows.ps1`。
+
 ## Linux 桌面软件
 
-已经生成当前 Ubuntu 26.04 x86_64 系统的原生桌面包，运行不需要 Flutter SDK：
+发布 tag 后，GitHub Actions 会在 Ubuntu 24.04 x86_64 上构建 Linux 原生桌面包；安装运行不需要 Flutter SDK 或单独安装 Java：
 
-- `dist/ProjectLens-0.1.0-linux-x64/projectlens`：直接运行的便携版入口。
-- `dist/ProjectLens-0.1.0-linux-x64.tar.gz`：完整便携压缩包。
-- `dist/projectlens_0.1.0_amd64.deb`：Ubuntu 安装包，安装后可在应用菜单打开 ProjectLens。
+- `dist/ProjectViewer-0.2.0-linux-x64/projectviewer`：直接运行的便携版入口。
+- `dist/ProjectViewer-0.2.0-linux-x64.tar.gz`：完整便携压缩包。
+- `dist/projectviewer_0.2.0_amd64.deb`：Ubuntu 安装包，安装后可在应用菜单打开 ProjectViewer。
 - `dist/SHA256SUMS`：安装包及压缩包的校验值。
 
 直接运行：
 
 ```bash
-./dist/ProjectLens-0.1.0-linux-x64/projectlens
+./dist/ProjectViewer-0.2.0-linux-x64/projectviewer
 ```
 
 如需安装到系统，由用户执行（需要管理员权限；本次仅构建，未安装）：
 
 ```bash
-sudo apt install ./dist/projectlens_0.1.0_amd64.deb
+sudo apt install ./dist/projectviewer_0.2.0_amd64.deb
 ```
 
 一键重新构建和打包：
@@ -54,7 +60,7 @@ sudo apt install ./dist/projectlens_0.1.0_amd64.deb
 ./scripts/build-linux.sh
 ```
 
-当前环境所需开发依赖已解压至用户缓存 `/home/wangc/.cache/projectlens-linux-toolchain`，脚本会自动使用，不修改系统软件包。其他机器可自行安装 `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev`。包内只包含运行所需 Flutter 引擎、AOT 代码及资源，不包含开发工具链。
+Linux 桌面构建需要 Clang、CMake、Ninja、pkg-config、GTK 3 和 LZMA 开发库；也可通过 `PROJECTVIEWER_TOOLCHAIN` 指定已准备好的本地工具链。MPP 解析器构建需要 Maven 和 JDK 21。包内包含 Flutter 引擎、AOT 代码、本地 MPXJ 解析器及精简 Java 运行时，不包含开发编译器。
 
 桌面包验证方式及兼容说明见 `docs/linux-desktop.md`。
 
@@ -63,17 +69,19 @@ sudo apt install ./dist/projectlens_0.1.0_amd64.deb
 - **欢迎页**：品牌导航、文件选择与拖拽区域、示例项目卡片、项目搜索、能力说明和隐私卡片。
 - **甘特图**：月 / 周刻度、任务层级、阶段折叠、完成进度、关键任务高亮、里程碑、前置依赖连线、缩放、示例基线。
 - **任务表**：阶段分组、名称 / 资源 / ID 搜索、任务状态筛选、按开始日期排序、紧凑密度、字段显示设置、资源头像和完成百分比。
-- **共享交互**：切换视图保留筛选和折叠状态，点击任务打开只读详情抽屉，导出当前筛选结果为 UTF-8 BOM CSV（可在 Excel 打开）。
-- **本地文件读取**：导入 Microsoft Project 导出的 XML（MSPDI），读取任务层级、日期、进度、资源分配、关键任务标志、前置任务和备注；文件不上传。
+- **共享交互**：切换视图保留筛选和折叠状态，点击任务打开只读详情抽屉，导出当前筛选结果为 UTF-8 BOM CSV（可在 Excel 打开）。桌面版隐藏系统标题栏，并将最小化、最大化 / 还原、关闭按钮集成到现有页面顶栏，避免重复标题栏；顶栏仍可拖动窗口。
+- **本地文件读取**：桌面版直接读取 MPP / MPT，并支持 XML（MSPDI）。读取任务层级、日期、实际工作日工期、进度、资源分配、关键任务标志、前置关系、基线和备注；文件不上传。
 - **适配**：桌面双栏布局、窄屏信息栏堆叠、工具栏与大表格横向滚动。本地打包中文字体，避免运行时下载字体。
 
 ## 文件格式与范围
 
-本次交付以三个页面和界面交互为主。**尚未接入 MPP / MPT / MPX 格式解析器**，选择这些文件会提示转换为 XML，不会用示例数据冒充读取结果。
+桌面版使用独立进程中的 **MPXJ 16.11.0** 读取 `.mpp` / `.mpt`，不需要 Microsoft Project 或云端 API。欢迎页可选择文件或拖拽文件；导入后甘特图、任务表和详情使用真实项目数据。浏览器版仍支持 XML，选择 MPP 时提示使用桌面版。
 
-可以在 Microsoft Project 中将项目另存为 XML，再通过应用导入。仓库中的 `assets/examples/sample-project.xml` 可用于验证本地文件读取。
+MPP 的实际工期使用 MPXJ 从文件读取的工作日工期，不再以日期跨度估算；读取保存的默认基线，支持 FS / SS / FF / SF 依赖端点。依赖延迟保存于数据模型中，当前表格主要显示前置 ID 和非 FS 类型，不重新计算排程。当前尚不支持 MPX、密码输入、自定义字段全量展示、基线 1–10、工作日历编辑和重新排程。没有有效日期的任务会跳过并通知；无可显示任务则报错。
 
-基线开关只展示内置示例的演示基线；当前 XML 导入不读取真实基线。依赖线当前展示完成到开始的关系；完整的依赖类型、工作日历、时差和排程计算不在本次范围内。资源、日历、时间线和报表页签保留设计位置，当前不可切换。欢迎页的项目卡片是设计示例入口，不是持久化的本机历史记录。
+解析进程默认上限 512 MB、90 秒，输入最大 200 MB，输出最大 64 MB。临时文件位于独立临时目录并在解析结束或失败后清理，不写回源文件。MPXJ 尊重密码保护，不自动加载外部子项目。
+
+详情与测试说明见 `docs/mpp-parser.md`。资源、日历、时间线和报表页签仍保留为禁用入口。欢迎页项目卡片是设计示例，不是持久化历史。
 
 ## 验证与构建
 
@@ -83,7 +91,7 @@ flutter test
 flutter build web --release --no-web-resources-cdn
 ```
 
-测试覆盖 XML 数据解析、无效文件处理、CSV 字符转义、欢迎页进入示例、视图切换、搜索、任务详情、阶段折叠、关键任务筛选及窄屏无溢出。
+新增 Java 解析器测试及使用真实二进制文件的 Dart 集成测试，覆盖旧版 / 新版 MPP、资源、层级、前置关系、基线、密码保护和导入后的页面显示。原有测试覆盖 XML 数据解析、无效文件处理、CSV 字符转义、欢迎页进入示例、视图切换、搜索、任务详情、阶段折叠、关键任务筛选及窄屏无溢出。
 
 Web 构建产物位于 `build/web`，可使用静态服务器预览：
 
@@ -96,7 +104,8 @@ python3 -m http.server 4387 --directory build/web
 ```text
 lib/
   main.dart                       应用入口、文件读取与页面状态
-  models/project.dart             项目 / 任务模型、MSPDI 导入和 CSV 导出
+  models/project.dart             项目 / 任务模型、MPP / MSPDI 导入和 CSV 导出
+  services/                       异步导入、本地解析器桥接和 Web 回退
   screens/welcome_screen.dart      欢迎页
   screens/workspace_screen.dart    应用栏、页签、工具栏、筛选和详情抽屉
   screens/gantt_view.dart          甘特图、刻度、任务条和依赖连线
@@ -109,3 +118,5 @@ assets/
 ```
 
 项目采用仓库中的 Apache-2.0 许可证，字体许可证见 `assets/fonts/LICENSE.txt`。
+
+MPP 解析库为 LGPL-2.1-or-later，作为可替换的独立 JAR 打包；发行包附依赖许可证和对应源码。Java 运行时保留原始 legal 通知。

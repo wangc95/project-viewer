@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:xml/xml.dart';
 
 class ProjectTask {
@@ -14,6 +16,10 @@ class ProjectTask {
     this.resource = '',
     this.predecessor = '',
     this.notes = '',
+    this.durationDays,
+    this.baselineStart,
+    this.baselineFinish,
+    this.dependencies = const [],
   });
   final int id;
   final String name;
@@ -21,16 +27,59 @@ class ProjectTask {
   final int progress, level;
   final bool summary, milestone, critical;
   final String resource, predecessor, notes;
-  String get duration => milestone
-      ? '0 天'
-      : '${((finish.difference(start).inDays + 1) / 7).ceil()} 周';
+  final double? durationDays;
+  final DateTime? baselineStart, baselineFinish;
+  final List<TaskDependency> dependencies;
+  bool get hasBaseline => baselineStart != null && baselineFinish != null;
+  String get duration {
+    if (milestone) return '0 天';
+    if (durationDays case final double days) {
+      return '${days == days.roundToDouble() ? days.toInt() : days.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '')} 天';
+    }
+    return '${((finish.difference(start).inDays + 1) / 7).ceil()} 周';
+  }
+
+  List<TaskDependency> get links => dependencies.isNotEmpty
+      ? dependencies
+      : predecessor
+            .split(',')
+            .map((id) => int.tryParse(id.trim()))
+            .whereType<int>()
+            .map((id) => TaskDependency(id: id))
+            .toList();
+}
+
+class TaskDependency {
+  const TaskDependency({
+    required this.id,
+    this.type = 'FINISH_START',
+    this.lagDays = 0,
+  });
+  final int id;
+  final String type;
+  final double lagDays;
+  String get label => switch (type) {
+    'START_START' => 'SS',
+    'FINISH_FINISH' => 'FF',
+    'START_FINISH' => 'SF',
+    _ => 'FS',
+  };
 }
 
 class Project {
-  const Project({required this.name, required this.tasks, this.isDemo = false});
+  const Project({
+    required this.name,
+    required this.tasks,
+    this.isDemo = false,
+    this.sourceFormat = 'XML',
+    this.skippedTasks = 0,
+  });
   final String name;
   final List<ProjectTask> tasks;
   final bool isDemo;
+  final String sourceFormat;
+  final int skippedTasks;
+  bool get hasBaseline => isDemo || tasks.any((task) => task.hasBaseline);
   DateTime get start =>
       tasks.map((t) => t.start).reduce((a, b) => a.isBefore(b) ? a : b);
   DateTime get finish =>
@@ -38,7 +87,94 @@ class Project {
   List<ProjectTask> get leaves => tasks.where((t) => !t.summary).toList();
   int get progress => isDemo
       ? 42
+      : leaves.isEmpty
+      ? 0
       : (leaves.fold<int>(0, (n, t) => n + t.progress) / leaves.length).round();
+
+  factory Project.fromMppJson(String source, String fileName) {
+    final data = jsonDecode(source);
+    if (data is! Map<String, dynamic> ||
+        data['schemaVersion'] != 1 ||
+        data['tasks'] is! List) {
+      throw const FormatException('本地 MPP 解析结果格式不正确。');
+    }
+    final tasks = <ProjectTask>[];
+    final ids = <int>{};
+    DateTime date(Object? value) {
+      final parsed = value is String ? DateTime.tryParse(value) : null;
+      if (parsed == null) throw const FormatException('MPP 任务日期无效。');
+      return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+
+    for (final raw in data['tasks'] as List) {
+      if (raw is! Map<String, dynamic> ||
+          raw['id'] is! int ||
+          raw['name'] is! String) {
+        throw const FormatException('MPP 任务字段无效。');
+      }
+      final id = raw['id'] as int;
+      if (!ids.add(id)) throw const FormatException('MPP 任务 ID 重复。');
+      final start = date(raw['start']), finish = date(raw['finish']);
+      if (finish.isBefore(start)) {
+        throw const FormatException('MPP 任务完成日期早于开始日期。');
+      }
+      final links = <TaskDependency>[];
+      for (final link in (raw['dependencies'] as List? ?? [])) {
+        if (link is! Map || link['id'] is! int) {
+          throw const FormatException('MPP 任务依赖无效。');
+        }
+        links.add(
+          TaskDependency(
+            id: link['id'] as int,
+            type: link['type'] as String? ?? 'FINISH_START',
+            lagDays: (link['lagDays'] as num?)?.toDouble() ?? 0,
+          ),
+        );
+      }
+      DateTime? baselineStart, baselineFinish;
+      if (raw['baselineStart'] != null && raw['baselineFinish'] != null) {
+        baselineStart = date(raw['baselineStart']);
+        baselineFinish = date(raw['baselineFinish']);
+        if (baselineFinish.isBefore(baselineStart)) {
+          baselineStart = null;
+          baselineFinish = null;
+        }
+      }
+      tasks.add(
+        ProjectTask(
+          id: id,
+          name: raw['name'] as String,
+          start: start,
+          finish: finish,
+          progress: ((raw['progress'] as num?)?.round() ?? 0).clamp(0, 100),
+          level: ((raw['level'] as num?)?.toInt() ?? 1).clamp(1, 128),
+          summary: raw['summary'] == true,
+          milestone: raw['milestone'] == true,
+          critical: raw['critical'] == true,
+          resource: raw['resource'] as String? ?? '',
+          notes: raw['notes'] as String? ?? '',
+          durationDays: (raw['durationDays'] as num?)?.toDouble(),
+          baselineStart: baselineStart,
+          baselineFinish: baselineFinish,
+          predecessor: links
+              .map(
+                (link) => '${link.id}${link.label == 'FS' ? '' : link.label}',
+              )
+              .join(', '),
+          dependencies: List.unmodifiable(links),
+        ),
+      );
+    }
+    if (tasks.isEmpty || tasks.length > 100000) {
+      throw const FormatException('MPP 中没有可显示的任务，或任务数量过多。');
+    }
+    return Project(
+      name: fileName,
+      tasks: List.unmodifiable(tasks),
+      sourceFormat: 'MPP',
+      skippedTasks: (data['skippedTasks'] as num?)?.toInt() ?? 0,
+    );
+  }
 
   factory Project.fromXml(String source, String fileName) {
     final doc = XmlDocument.parse(source);

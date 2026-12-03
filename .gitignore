@@ -49,3 +49,6 @@ app.*.map.json
 
 # Desktop distributable packages
 /dist/
+
+# Java parser build output
+/native/mpp-parser/target/

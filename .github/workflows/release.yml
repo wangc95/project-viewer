@@ -1,0 +1,158 @@
+name: Build desktop release packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Match tag with pubspec version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          text = Path('pubspec.yaml').read_text(encoding='utf-8')
+          match = re.search(r'^version:\s*([^+\s]+)', text, re.MULTILINE)
+          if not match:
+              sys.exit('pubspec.yaml has no application version')
+          version = match.group(1)
+          tag = os.environ['GITHUB_REF_NAME']
+          tag_version = tag[1:] if tag.startswith('v') else tag
+          if tag_version != version:
+              sys.exit(f'Tag {tag!r} does not match pubspec version {version!r}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'version={version}\n')
+          PY
+
+  build-linux:
+    name: Build Linux x64 packages
+    needs: validate-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: Install JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: native/mpp-parser/pom.xml
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev maven xvfb
+      - name: Build, test and package
+        env:
+          APP_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          flutter --version
+          flutter analyze
+          flutter test
+          ./scripts/build-linux.sh
+          ./scripts/smoke-linux.sh
+      - name: Upload Linux x64 packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64
+          if-no-files-found: error
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/build-info.json
+
+  build-windows:
+    name: Build Windows x64 packages
+    needs: validate-tag
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: Install JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: native/mpp-parser/pom.xml
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build, test and package
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          flutter --version
+          mvn --version
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter analyze
+          flutter test
+          ./scripts/build-mpp-parser.ps1
+          flutter build windows --release
+          ./scripts/package-windows.ps1
+      - name: Upload Windows x64 packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            dist/ProjectViewer-*-windows-x64-portable.zip
+            dist/ProjectViewer-*-windows-x64-setup.exe
+            dist/SHA256SUMS-windows-x64.txt
+
+  publish-release:
+    name: Attach packages to GitHub Release
+    needs: [validate-tag, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release packages
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$REPOSITORY" --title "$TAG" --generate-notes
+          gh release upload "$TAG" release-assets/* --repo "$REPOSITORY" --clobber

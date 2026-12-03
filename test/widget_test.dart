@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mpp_viewer/main.dart';
 import 'package:mpp_viewer/models/project.dart';
 import 'package:mpp_viewer/screens/gantt_view.dart';
 import 'package:mpp_viewer/screens/workspace_screen.dart';
+import 'package:mpp_viewer/screens/welcome_screen.dart';
+import 'package:mpp_viewer/services/recent_documents.dart';
 import 'package:mpp_viewer/widgets/design_system.dart';
 
 void main() {
@@ -21,7 +24,7 @@ void main() {
     tester,
   ) async {
     await desktop(tester);
-    await tester.pumpWidget(const ProjectLensApp());
+    await tester.pumpWidget(const ProjectViewerApp());
     await tester.pumpAndSettle();
     expect(find.text('打开 .mpp，即刻读懂项目全貌'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -47,6 +50,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('浏览本地文件'), findsOneWidget);
   });
+
+  testWidgets(
+    'welcome shows real recent files and right-aligns window controls',
+    (tester) async {
+      await desktop(tester);
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final recent = RecentDocument(
+        path: '/projects/launch.xml',
+        name: 'launch.xml',
+        openedAt: DateTime(2026, 12, 3, 10),
+        sizeBytes: 1024 * 1024,
+        taskCount: 17,
+        progress: 35,
+        start: DateTime(2026, 1, 2),
+        finish: DateTime(2026, 2, 3),
+      );
+      RecentDocument? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lensTheme(),
+          home: Scaffold(
+            body: WelcomeScreen(
+              onOpenDemo: () {},
+              onPick: () {},
+              onDrop: (_, _) async {},
+              recentDocuments: [recent],
+              onOpenRecent: (document) async => opened = document,
+              showWindowControls: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('launch.xml'), findsOneWidget);
+      expect(find.text('17 任务'), findsOneWidget);
+      expect(find.text('35%'), findsOneWidget);
+      expect(find.text('最近项目'), findsNothing);
+      expect(find.text('项目模板'), findsNothing);
+      expect(tester.getTopRight(find.byTooltip('关闭')).dx, greaterThan(1360));
+      await tester.tap(find.text('launch.xml'));
+      await tester.pumpAndSettle();
+      expect(opened?.path, recent.path);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'phase collapse and critical task filtering retain aligned chart rows',
@@ -80,7 +130,7 @@ void main() {
 
   testWidgets('small screens scroll without layout overflow', (tester) async {
     await desktop(tester, size: const Size(390, 844));
-    await tester.pumpWidget(const ProjectLensApp());
+    await tester.pumpWidget(const ProjectViewerApp());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('查看示例项目'));

@@ -4,6 +4,9 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/design_system.dart';
+import '../services/project_importer.dart';
+import '../services/recent_documents.dart';
+import '../widgets/window_controls.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({
@@ -11,17 +14,24 @@ class WelcomeScreen extends StatefulWidget {
     required this.onOpenDemo,
     required this.onPick,
     required this.onDrop,
+    this.onDropWithPath,
+    this.recentDocuments = const [],
+    this.onOpenRecent,
     this.busy = false,
+    this.showWindowControls = false,
   });
   final VoidCallback onOpenDemo, onPick;
   final Future<void> Function(Uint8List, String) onDrop;
+  final Future<void> Function(Uint8List, String, String?)? onDropWithPath;
+  final List<RecentDocument> recentDocuments;
+  final Future<void> Function(RecentDocument)? onOpenRecent;
   final bool busy;
+  final bool showWindowControls;
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
-  final recentKey = GlobalKey();
   String query = '';
   bool dragging = false;
   final searchController = TextEditingController();
@@ -34,56 +44,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      LayoutBuilder(
-        builder: (context, constraints) => HorizontalBar(
-          height: 64,
-          padding: 32,
-          children: [
-            const Brand(subtitle: true),
-            const SizedBox(width: 40),
-            LensButton(
-              '打开文件',
-              quiet: true,
-              color: LensColors.primary,
-              onPressed: widget.busy ? null : widget.onPick,
-            ),
-            LensButton(
-              '最近项目',
-              quiet: true,
-              onPressed: () => Scrollable.ensureVisible(
-                recentKey.currentContext!,
-                duration: const Duration(milliseconds: 350),
-              ),
-            ),
-            LensButton('项目模板', quiet: true, onPressed: _templates),
-            LensButton('帮助中心', quiet: true, onPressed: _help),
-            SizedBox(
-              width: constraints.maxWidth > 1150
-                  ? constraints.maxWidth - 1020
-                  : 24,
-            ),
-            SearchBox(
-              hint: '搜索项目或文件',
-              width: 268,
-              controller: searchController,
-              onChanged: (value) => setState(() => query = value),
-            ),
-            const SizedBox(width: 12),
-            Tooltip(
-              message: '关于 ProjectLens',
-              child: LensButton(
-                '',
-                icon: Icons.settings_outlined,
-                onPressed: () => showInformation(
-                  context,
-                  '关于 ProjectLens',
-                  'ProjectLens v0.1.0\nMicrosoft Project 文件查看器\n\n支持本地 XML（MSPDI）导入、甘特图和任务表查看。文件始终保留在你的设备中。',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      _topBar(),
       Expanded(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(32, 28, 32, 40),
@@ -119,13 +80,84 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             Text(
-              'v0.1.0',
+              'v0.2.0',
               style: TextStyle(fontSize: 11, color: LensColors.muted),
             ),
           ],
         ),
       ),
     ],
+  );
+
+  Widget _topBar() => LayoutBuilder(
+    builder: (context, constraints) {
+      final left = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Brand(subtitle: true),
+          const SizedBox(width: 32),
+          LensButton(
+            '打开文件',
+            quiet: true,
+            color: LensColors.primary,
+            onPressed: widget.busy ? null : widget.onPick,
+          ),
+          LensButton('帮助中心', quiet: true, onPressed: _help),
+        ],
+      );
+      final right = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SearchBox(
+            hint: '搜索项目或文件',
+            width: constraints.maxWidth < 900 ? 180 : 268,
+            controller: searchController,
+            onChanged: (value) => setState(() => query = value),
+          ),
+          const SizedBox(width: 12),
+          Tooltip(
+            message: '关于 ProjectViewer',
+            child: LensButton(
+              '',
+              icon: Icons.settings_outlined,
+              onPressed: () => showInformation(
+                context,
+                '关于 ProjectViewer',
+                'ProjectViewer v0.2.0\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
+              ),
+            ),
+          ),
+          if (widget.showWindowControls) ...[
+            const SizedBox(width: 12),
+            const WindowControls(),
+          ],
+        ],
+      );
+      return WindowDragRegion(
+        enabled: widget.showWindowControls,
+        child: Container(
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: LensColors.border)),
+          ),
+          child: constraints.maxWidth >= 800
+              ? Row(
+                  children: [
+                    Expanded(child: left),
+                    right,
+                  ],
+                )
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [left, const SizedBox(width: 20), right],
+                  ),
+                ),
+        ),
+      );
+    },
   );
 
   Widget _mainContent(double width) => Column(
@@ -162,7 +194,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             return;
           }
           try {
-            await widget.onDrop(await file.readAsBytes(), file.name);
+            final bytes = await file.readAsBytes();
+            final onDropWithPath = widget.onDropWithPath;
+            if (onDropWithPath != null) {
+              await onDropWithPath(bytes, file.name, file.path);
+            } else {
+              await widget.onDrop(bytes, file.name);
+            }
           } catch (_) {
             if (mounted) showInformation(context, '无法读取文件', '请检查文件是否可访问后重试。');
           }
@@ -236,7 +274,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   ],
                 ),
                 const SizedBox(height: 24),
-                const Wrap(
+                Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -251,12 +289,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       color: LensColors.text,
                       background: Color(0xFFF1F3F9),
                     ),
-                    Tooltip(
-                      message: 'MPP / MPT / MPX 格式解析待接入，可先导出 XML 文件查看',
-                      child: Text(
-                        'MPP / MPT / MPX 即将支持',
-                        style: TextStyle(fontSize: 10, color: LensColors.muted),
-                      ),
+                    LensBadge(
+                      ProjectImporter.supportsMpp ? '.MPP / .MPT' : 'MPP 请用桌面版',
+                      color: LensColors.text,
+                      background: const Color(0xFFF1F3F9),
                     ),
                   ],
                 ),
@@ -267,85 +303,40 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       ),
       const SizedBox(height: 28),
       Row(
-        key: recentKey,
         children: [
           const Icon(Icons.history_rounded, size: 18, color: LensColors.text),
           const SizedBox(width: 8),
           const Text(
-            '最近项目',
+            '最近使用',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           ),
           const SizedBox(width: 8),
-          const LensBadge(
-            '4',
+          LensBadge(
+            '${widget.recentDocuments.length}',
             color: LensColors.muted,
-            background: Color(0xFFE9ECF4),
-          ),
-          const Spacer(),
-          LensButton(
-            '查看全部示例',
-            quiet: true,
-            icon: Icons.arrow_forward_rounded,
-            onPressed: () {
-              searchController.clear();
-              setState(() => query = '');
-            },
+            background: const Color(0xFFE9ECF4),
           ),
         ],
       ),
       const SizedBox(height: 12),
       LayoutBuilder(
         builder: (context, constraints) {
-          final cards =
-              [
-                    (
-                      '智能制造 MES 上线项目.mpp',
-                      '2.4 MB · 示例项目',
-                      22,
-                      12,
-                      20,
-                      42,
-                      LensColors.primary,
-                    ),
-                    (
-                      '企业 ERP 系统升级计划.mpp',
-                      '1.8 MB · 示例项目',
-                      48,
-                      8,
-                      16,
-                      68,
-                      LensColors.teal,
-                    ),
-                    (
-                      '研发中心建设项目.mpp',
-                      '3.1 MB · 示例项目',
-                      36,
-                      15,
-                      24,
-                      25,
-                      const Color(0xFF2563EB),
-                    ),
-                    (
-                      '新品导入 NPI 项目.mpp',
-                      '980 KB · 示例项目',
-                      18,
-                      6,
-                      8,
-                      15,
-                      LensColors.amber,
-                    ),
-                  ]
-                  .where(
-                    (c) => c.$1.toLowerCase().contains(query.toLowerCase()),
-                  )
-                  .toList();
-          if (cards.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.all(40),
+          final documents = widget.recentDocuments
+              .where(
+                (document) =>
+                    document.name.toLowerCase().contains(query.toLowerCase()),
+              )
+              .toList();
+          if (documents.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
               child: Center(
                 child: Text(
-                  '没有匹配的项目，试试其他关键词',
-                  style: TextStyle(color: LensColors.muted),
+                  widget.recentDocuments.isEmpty
+                      ? '打开一个本地项目文件后，会在这里显示最近使用的文档。'
+                      : '没有匹配的文档，试试其他关键词。',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: LensColors.muted),
                 ),
               ),
             );
@@ -353,21 +344,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           return Wrap(
             spacing: 20,
             runSpacing: 20,
-            children: cards
+            children: documents
                 .map(
-                  (c) => SizedBox(
+                  (document) => SizedBox(
                     width: constraints.maxWidth < 640
                         ? constraints.maxWidth
                         : (constraints.maxWidth - 20) / 2,
-                    child: _projectCard(
-                      c.$1,
-                      c.$2,
-                      c.$3,
-                      c.$4,
-                      c.$5,
-                      c.$6,
-                      c.$7,
-                    ),
+                    child: _projectCard(document),
                   ),
                 )
                 .toList(),
@@ -377,20 +360,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     ],
   );
 
-  Widget _projectCard(
-    String name,
-    String detail,
-    int tasks,
-    int resources,
-    int weeks,
-    int progress,
-    Color color,
-  ) => Material(
+  Widget _projectCard(RecentDocument document) => Material(
     color: Colors.white,
     borderRadius: BorderRadius.circular(14),
     child: InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: widget.onOpenDemo,
+      onTap: widget.onOpenRecent == null
+          ? null
+          : () => widget.onOpenRecent!(document),
       child: Container(
         padding: const EdgeInsets.all(17),
         decoration: BoxDecoration(
@@ -406,12 +383,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: .09),
+                    color: LensColors.primary.withValues(alpha: .09),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.description_outlined,
-                    color: color,
+                    color: LensColors.primary,
                     size: 23,
                   ),
                 ),
@@ -421,7 +398,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        name,
+                        document.name,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 13,
@@ -430,7 +407,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        detail,
+                        '${_formatSize(document.sizeBytes)} · ${_formatOpenedAt(document.openedAt)}',
                         style: const TextStyle(
                           fontSize: 11,
                           color: LensColors.muted,
@@ -451,9 +428,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               spacing: 16,
               runSpacing: 4,
               children: [
-                _stat(Icons.checklist_rounded, '$tasks 任务'),
-                _stat(Icons.people_outline, '$resources 资源'),
-                _stat(Icons.calendar_today_outlined, '$weeks 周'),
+                _stat(Icons.checklist_rounded, '${document.taskCount} 任务'),
+                _stat(
+                  Icons.calendar_today_outlined,
+                  '${_formatDate(document.start)} – ${_formatDate(document.finish)}',
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -465,22 +444,43 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  '$progress%',
-                  style: TextStyle(
+                  '${document.progress}%',
+                  style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: color,
+                    color: LensColors.primary,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            ProgressTrack(progress, color: color),
+            ProgressTrack(document.progress, color: LensColors.primary),
           ],
         ),
       ),
     ),
   );
+
+  String _formatSize(int bytes) {
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _formatOpenedAt(DateTime date) {
+    final local = date.toLocal();
+    final now = DateTime.now();
+    if (local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day) {
+      return '今天 ${_twoDigits(local.hour)}:${_twoDigits(local.minute)} 打开';
+    }
+    return '${_formatDate(local)} 打开';
+  }
+
+  String _formatDate(DateTime date) =>
+      '${date.year}-${_twoDigits(date.month)}-${_twoDigits(date.day)}';
+
+  String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
   Widget _stat(IconData icon, String label) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -617,33 +617,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   void _help() => showInformation(
     context,
     '帮助中心',
-    '1. 点击「查看示例项目」体验甘特图与任务表。\n2. 在 Microsoft Project 中将项目另存为 XML，再通过「浏览本地文件」导入。\n3. 点击阶段箭头折叠任务，点击任务行查看详情。\n4. 使用工具栏筛选任务、切换基线或调整时间轴缩放。\n5. 任务表支持搜索、排序、字段设置和 CSV 导出。\n\n当前版本尚未接入 MPP / MPT / MPX 二进制解析。',
-  );
-  void _templates() => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text(
-        '项目模板',
-        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-      ),
-      content: const SizedBox(
-        width: 360,
-        child: Text(
-          '从智能制造 MES 示例开始，查看 5 个阶段、22 条任务记录及 2 个里程碑。',
-          style: TextStyle(height: 1.8),
-        ),
-      ),
-      actions: [
-        LensButton('取消', onPressed: () => Navigator.pop(context)),
-        LensButton(
-          '打开示例',
-          primary: true,
-          onPressed: () {
-            Navigator.pop(context);
-            widget.onOpenDemo();
-          },
-        ),
-      ],
-    ),
+    '1. 点击「查看示例项目」体验甘特图与任务表。\n2. 桌面版可通过「浏览本地文件」直接打开 MPP / MPT，或导入 XML。\n3. 点击阶段箭头折叠任务，点击任务行查看详情。\n4. 使用工具栏筛选任务、切换基线或调整时间轴缩放。\n5. 任务表支持搜索、排序、字段设置和 CSV 导出。\n\nMPP 解析在桌面版本地完成，浏览器版可导入 XML。受密码保护的 MPP 暂不支持。',
   );
 }

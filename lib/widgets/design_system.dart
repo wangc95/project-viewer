@@ -163,7 +163,7 @@ class Brand extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'ProjectLens',
+                'ProjectViewer',
                 style: TextStyle(
                   fontSize: subtitle ? 15 : 14,
                   fontWeight: FontWeight.w700,
