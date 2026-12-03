@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'models/project.dart';
+import 'services/desktop_files.dart';
 import 'services/project_importer.dart';
 import 'services/recent_documents.dart';
 import 'services/recent_file_stub.dart'
@@ -14,21 +16,24 @@ import 'screens/workspace_screen.dart';
 import 'widgets/design_system.dart';
 import 'widgets/window_controls.dart';
 
-void main() => runApp(const ProjectViewerApp());
+void main(List<String> arguments) =>
+    runApp(ProjectViewerApp(initialPaths: arguments));
 
 class ProjectViewerApp extends StatelessWidget {
-  const ProjectViewerApp({super.key});
+  const ProjectViewerApp({super.key, this.initialPaths = const []});
+  final List<String> initialPaths;
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'ProjectViewer · Microsoft Project 文件查看器',
     debugShowCheckedModeBanner: false,
-    theme: lensTheme(),
-    home: const ProjectHome(),
+    theme: lensTheme(includeProjectFonts: false),
+    home: ProjectHome(initialPaths: initialPaths),
   );
 }
 
 class ProjectHome extends StatefulWidget {
-  const ProjectHome({super.key});
+  const ProjectHome({super.key, this.initialPaths = const []});
+  final List<String> initialPaths;
   @override
   State<ProjectHome> createState() => _ProjectHomeState();
 }
@@ -37,11 +42,73 @@ class _ProjectHomeState extends State<ProjectHome> {
   Project? project;
   bool busy = false;
   List<RecentDocument> recentDocuments = const [];
+  final _desktopFiles = DesktopFiles();
+  late final _documentTheme = lensTheme();
+  Future<void> _pendingOpens = Future<void>.value();
 
   @override
   void initState() {
     super.initState();
-    _loadRecentDocuments();
+    // History and file I/O should not compete with the welcome page's first frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_afterFirstFrame());
+    });
+  }
+
+  Future<void> _afterFirstFrame() async {
+    // A post-frame callback runs after layout, while the raster thread may
+    // still be drawing. Wait for rasterization before loading document fonts.
+    await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+    if (!mounted) return;
+    unawaited(_loadRecentDocuments());
+    unawaited(_listenForFiles());
+  }
+
+  @override
+  void dispose() {
+    _desktopFiles.dispose();
+    super.dispose();
+  }
+
+  Future<void> _listenForFiles() async {
+    final paths = await _desktopFiles.listen(_queueFiles);
+    if (mounted) await _queueFiles([...widget.initialPaths, ...paths]);
+  }
+
+  Future<void> _queueFiles(List<String> paths) {
+    _pendingOpens = _pendingOpens.then((_) async {
+      for (final path in paths) {
+        if (!mounted) return;
+        await _openPath(path);
+      }
+    });
+    return _pendingOpens;
+  }
+
+  Future<void> _openPath(String path) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final localPath = path.startsWith('file:')
+          ? Uri.parse(path).toFilePath()
+          : path;
+      final bytes = await recent_file.readRecentFile(localPath);
+      if (!mounted) return;
+      setState(() => busy = false);
+      await openBytes(
+        bytes,
+        localPath.split(RegExp(r'[/\\]')).last,
+        sourcePath: localPath,
+      );
+    } on ProjectImportException catch (error) {
+      if (mounted) showInformation(context, '无法打开项目', error.message);
+    } catch (_) {
+      if (mounted) {
+        showInformation(context, '无法打开文件', '文件可能已被移动、删除或无法读取。\n\n$path');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> _loadRecentDocuments() async {
@@ -80,21 +147,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     }
   }
 
-  Future<void> _openRecent(RecentDocument document) async {
-    if (busy) return;
-    try {
-      final bytes = await recent_file.readRecentFile(document.path);
-      await openBytes(bytes, document.name, sourcePath: document.path);
-    } catch (_) {
-      if (mounted) {
-        showInformation(
-          context,
-          '无法重新打开文件',
-          '文件可能已被移动或删除，请从原位置重新选择。\n\n${document.path}',
-        );
-      }
-    }
-  }
+  Future<void> _openRecent(RecentDocument document) => _openPath(document.path);
 
   Future<void> openBytes(
     Uint8List bytes,
@@ -125,7 +178,7 @@ class _ProjectHomeState extends State<ProjectHome> {
               finish: parsed.finish,
             ),
           );
-          if (mounted && recentDocuments.isEmpty) {
+          if (mounted) {
             setState(() => recentDocuments = documents);
           }
         } catch (_) {
@@ -161,27 +214,34 @@ class _ProjectHomeState extends State<ProjectHome> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: project == null
-        ? WelcomeScreen(
-            busy: busy,
-            showWindowControls: hasCustomWindowControls,
-            onPick: pickFile,
-            onDrop: (bytes, name) => openBytes(bytes, name),
-            onDropWithPath: (bytes, name, path) =>
-                openBytes(bytes, name, sourcePath: path),
-            recentDocuments: recentDocuments,
-            onOpenRecent: _openRecent,
-            onOpenDemo: () {
-              if (!busy) setState(() => project = Project.demo());
-            },
-          )
-        : WorkspaceScreen(
-            key: ObjectKey(project),
-            project: project!,
-            onHome: () => setState(() => project = null),
-            onPick: pickFile,
-            showWindowControls: hasCustomWindowControls,
-          ),
+  Widget build(BuildContext context) => Theme(
+    // Only project data needs the complete CJK fonts. Keep them off the
+    // first-frame path while retaining every glyph for arbitrary file content.
+    data: project != null || recentDocuments.isNotEmpty
+        ? _documentTheme
+        : Theme.of(context),
+    child: Scaffold(
+      body: project == null
+          ? WelcomeScreen(
+              busy: busy,
+              showWindowControls: hasCustomWindowControls,
+              onPick: pickFile,
+              onDrop: (bytes, name) => openBytes(bytes, name),
+              onDropWithPath: (bytes, name, path) =>
+                  openBytes(bytes, name, sourcePath: path),
+              recentDocuments: recentDocuments,
+              onOpenRecent: _openRecent,
+              onOpenDemo: () {
+                if (!busy) setState(() => project = Project.demo());
+              },
+            )
+          : WorkspaceScreen(
+              key: ObjectKey(project),
+              project: project!,
+              onHome: () => setState(() => project = null),
+              onPick: pickFile,
+              showWindowControls: hasCustomWindowControls,
+            ),
+    ),
   );
 }

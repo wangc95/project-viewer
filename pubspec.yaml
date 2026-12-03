@@ -1,7 +1,7 @@
 name: project_viewer
 description: ProjectViewer — Microsoft Project 文件查看器，Flutter 欢迎页、甘特图与任务表。
 publish_to: none
-version: 0.0.1+2
+version: 0.0.2+3
 
 environment:
   sdk: '>=3.14.0 <4.0.0'
@@ -23,6 +23,11 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   fonts:
+    - family: ProjectViewerUI
+      fonts:
+        - asset: assets/fonts/ProjectViewerUI-Regular.otf
+        - asset: assets/fonts/ProjectViewerUI-Bold.otf
+          weight: 700
     - family: NotoSansSC
       fonts:
         - asset: assets/fonts/NotoSansSC-Regular.otf

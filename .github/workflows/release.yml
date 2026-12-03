@@ -66,7 +66,7 @@ jobs:
       - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev maven xvfb
+          sudo apt-get install --yes clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev maven xvfb desktop-file-utils shared-mime-info libglib2.0-bin dbus-daemon
       - name: Build, test and package
         env:
           APP_VERSION: ${{ needs.validate-tag.outputs.version }}
@@ -76,6 +76,8 @@ jobs:
           flutter test
           ./scripts/build-linux.sh
           ./scripts/smoke-linux.sh
+          python3 scripts/test-linux-packaging.py --deb "dist/projectviewer_${APP_VERSION}_amd64.deb"
+          python3 scripts/smoke-file-open-linux.py "dist/ProjectViewer-${APP_VERSION}-linux-x64/projectviewer"
       - name: Upload Linux x64 packages
         uses: actions/upload-artifact@v7
         with:

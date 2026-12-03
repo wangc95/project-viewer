@@ -8,7 +8,10 @@
 
 struct _MyApplication {
   GtkApplication parent_instance;
-  char** dart_entrypoint_arguments;
+  FlMethodChannel* file_channel;
+  GPtrArray* pending_files;
+  gboolean files_ready;
+  gint64 startup_time;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -61,13 +64,34 @@ static void window_method_call_cb(FlMethodChannel* channel,
   }
 }
 
+// Dart starts listening after its first frame, so early desktop opens are queued.
+static void file_method_call_cb(FlMethodChannel* channel,
+                                FlMethodCall* method_call,
+                                gpointer user_data) {
+  (void)channel;
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (std::strcmp(fl_method_call_get_name(method_call), "ready") != 0) {
+    fl_method_call_respond_not_implemented(method_call, nullptr);
+    return;
+  }
+  self->files_ready = TRUE;
+  g_autoptr(FlValue) paths = fl_value_new_list();
+  for (guint i = 0; i < self->pending_files->len; ++i) {
+    fl_value_append_take(paths, fl_value_new_string(
+        static_cast<const gchar*>(g_ptr_array_index(self->pending_files, i))));
+  }
+  g_ptr_array_set_size(self->pending_files, 0);
+  fl_method_call_respond_success(method_call, paths, nullptr);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 
   // Test the actual native renderer without opening a window on the user's desktop.
   if (g_strcmp0(g_getenv("PROJECTVIEWER_SMOKE_TEST"), "1") == 0) {
-    g_print("PROJECTVIEWER_FIRST_FRAME_RENDERED\n");
+    g_print("PROJECTVIEWER_FIRST_FRAME_RENDERED startup_ms=%.1f\n",
+            (g_get_monotonic_time() - self->startup_time) / 1000.0);
     g_timeout_add(300, [](gpointer app) -> gboolean {
       g_application_quit(G_APPLICATION(app));
       return G_SOURCE_REMOVE;
@@ -78,6 +102,12 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+
+  GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(self));
+  if (existing != nullptr) {
+    gtk_window_present(existing);
+    return;
+  }
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
@@ -96,8 +126,6 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "ProjectViewer");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
-  fl_dart_project_set_dart_entrypoint_arguments(
-      project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
@@ -127,28 +155,35 @@ static void my_application_activate(GApplication* application) {
   g_object_set_data_full(G_OBJECT(window), "projectviewer-window-channel",
                          window_channel, g_object_unref);
 
+  self->file_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "projectviewer/files", FL_METHOD_CODEC(window_codec));
+  fl_method_channel_set_method_call_handler(self->file_channel,
+                                            file_method_call_cb, self, nullptr);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
+// GApplication forwards file-manager opens to the running process over D-Bus.
+static void my_application_open(GApplication* application, GFile** files,
+                                gint n_files, const gchar* hint) {
+  (void)hint;
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
-
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+  g_autoptr(FlValue) paths = fl_value_new_list();
+  for (gint i = 0; i < n_files; ++i) {
+    g_autofree gchar* path = g_file_get_path(files[i]);
+    if (path == nullptr) continue;
+    if (self->files_ready) {
+      fl_value_append_take(paths, fl_value_new_string(path));
+    } else {
+      g_ptr_array_add(self->pending_files, g_strdup(path));
+    }
   }
-
   g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
+  if (self->files_ready && fl_value_get_length(paths) > 0) {
+    fl_method_channel_invoke_method(self->file_channel, "openFiles", paths,
+                                    nullptr, nullptr, nullptr);
+  }
 }
 
 // Implements GApplication::startup.
@@ -172,20 +207,23 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_object(&self->file_channel);
+  g_clear_pointer(&self->pending_files, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->startup_time = g_get_monotonic_time();
+  self->pending_files = g_ptr_array_new_with_free_func(g_free);
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems
@@ -196,5 +234,9 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     static_cast<GApplicationFlags>(
+                                         G_APPLICATION_HANDLES_OPEN |
+                                         (g_strcmp0(g_getenv("PROJECTVIEWER_SMOKE_TEST"), "1") == 0
+                                              ? G_APPLICATION_NON_UNIQUE : 0)),
+                                     nullptr));
 }

@@ -77,6 +77,13 @@ with tempfile.TemporaryDirectory(prefix='projectviewer-deb-') as temp:
     desktop_dir = stage / 'usr/share/applications'
     desktop_dir.mkdir(parents=True)
     shutil.copy2(ROOT / 'packaging/com.projectviewer.projectviewer.desktop', desktop_dir)
+    mime_dir = stage / 'usr/share/mime/packages'
+    mime_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / 'packaging/com.projectviewer.projectviewer.xml', mime_dir)
+    for hook in ['postinst', 'postrm']:
+        target = stage / 'DEBIAN' / hook
+        shutil.copy2(ROOT / 'packaging' / hook, target)
+        target.chmod(0o755)
     icons = stage / 'usr/share/icons/hicolor/512x512/apps'
     icons.mkdir(parents=True)
     shutil.copy2(ROOT / 'web/icons/Icon-512.png', icons / 'projectviewer.png')
@@ -112,7 +119,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: ProjectViewer Maintainers <noreply@projectviewer.local>
 Installed-Size: {installed_size}
-Depends: {dependencies}
+Depends: {dependencies}, shared-mime-info, desktop-file-utils
 Description: ProjectViewer read-only Microsoft Project file viewer
  Flutter desktop app with welcome page, Gantt chart, and task table.
  Supports offline Microsoft Project MPP/MPT/XML import and CSV export.

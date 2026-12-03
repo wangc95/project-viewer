@@ -11,15 +11,15 @@
 
 | 产物 | 用途 |
 | --- | --- |
-| `ProjectViewer-0.0.1-linux-x64/projectviewer` | 直接启动程序 |
-| `ProjectViewer-0.0.1-linux-x64.tar.gz` | 完整的可搬移便携目录 |
-| `projectviewer_0.0.1_amd64.deb` | Ubuntu / Debian 格式安装包 |
+| `ProjectViewer-0.0.2-linux-x64/projectviewer` | 直接启动程序 |
+| `ProjectViewer-0.0.2-linux-x64.tar.gz` | 完整的可搬移便携目录 |
+| `projectviewer_0.0.2_amd64.deb` | Ubuntu / Debian 格式安装包 |
 | `SHA256SUMS` | SHA-256 文件校验 |
 | `build-info.json` | 构建系统、版本与运行库依赖 |
 
 便携版应保留 `projectviewer`、`lib/`、`data/` 的相对目录。运行时通过 `$ORIGIN/lib` 定位包内 Flutter 引擎和插件库，不需要 SDK 或缓存工具链。包内另附可导入的 `sample-project.xml`、图标及许可证。
 
-`.deb` 安装包会提供命令行启动器和应用菜单入口。安装包声明的运行依赖由 `dpkg-shlibdeps` 分析生成；安装不会包含开发编译器。此次未执行系统安装，不会修改现有应用菜单。
+`.deb` 安装包会提供命令行启动器、应用菜单入口和 MPP / MPT / XML 的“打开方式”入口。安装包声明的运行依赖由 `dpkg-shlibdeps` 分析生成；安装不会包含开发编译器。此次未执行系统安装，不会修改现有应用菜单。
 
 ## 构建
 
@@ -35,7 +35,7 @@
 
 ```bash
 ./scripts/smoke-linux.sh
-./scripts/smoke-linux.sh dist/ProjectViewer-0.0.1-linux-x64/projectviewer
+./scripts/smoke-linux.sh dist/ProjectViewer-0.0.2-linux-x64/projectviewer
 cd dist && sha256sum -c SHA256SUMS
 ```
 
@@ -48,7 +48,7 @@ cd dist && sha256sum -c SHA256SUMS
 - 原生窗口首帧渲染成功，测试进程正常退出。
 - 便携包与 `.deb` 包内容和 SHA-256 校验通过。
 - 应用菜单 `.desktop` 文件通过 `desktop-file-validate`。
-- Flutter 静态分析及15 项 Flutter / Dart 导入与界面测试、5 项 Java 解析器测试通过。
+- Flutter 静态分析及21 项 Flutter / Dart 导入与界面测试、5 项 Java 解析器测试通过。
 
 ## 范围与兼容
 
@@ -61,3 +61,29 @@ GitHub Release 中的 Linux 包由 Ubuntu 24.04 x86_64 runner 构建；较旧发
 ## Tag 发布
 
 推送与 `pubspec.yaml` 版本一致的 `v*` tag 后，`.github/workflows/release.yml` 会并行构建 Linux x64 和 Windows x64 包；全部成功后将安装包、便携包和校验文件附加到对应 GitHub Release。Windows 安装程序由 Inno Setup 6 生成，且发行包内包含为 Windows 构建的 MPP 解析器与 Java 运行时。
+
+## 启动与文件关联
+
+欢迎页使用从原字体生成的 ProjectViewerUI 子集（两个字重合计约 330 KB）；最近文件记录和外部文件请求在首帧实际渲染后处理。有最近记录或打开项目时，再启用完整的 NotoSansSC 字体回退，保留任意任务名称所需的中文字形。修改界面文字后可使用 `fonttools==4.69.1` 运行 `python3 scripts/subset-ui-fonts.py` 重新生成子集；字体原始文件和许可证仍随应用提供。
+
+Linux 使用 GtkApplication 的文件打开协议。首次从文件管理器打开项目时，请求会暂存到 Flutter 接收通道就绪；再次启动应用或打开其他项目时，复用已有窗口和 Flutter 引擎。命令行也支持 `projectviewer "/path/to/项目.mpp"`。
+
+桌面入口声明 `MimeType` 并使用 `Exec=/usr/bin/projectviewer %f` 传入选中文件。安装包在 `/usr/share/mime/packages/` 安装 Microsoft Project 的 MIME 定义，避免系统把 MPP 扩展名仅识别为 Musepack 音频；安装和卸载脚本刷新 MIME 与桌面应用缓存。此操作只注册可用的“打开方式”，不设置默认应用。
+
+文件关联和真实导入验证（独立 XDG 数据目录、独立 D-Bus 会话和 Xvfb，不写入用户最近记录）：
+
+```bash
+python3 scripts/test-linux-packaging.py --deb dist/projectviewer_0.0.2_amd64.deb
+python3 scripts/smoke-file-open-linux.py dist/ProjectViewer-0.0.2-linux-x64/projectviewer
+python3 scripts/benchmark-startup-linux.py dist/ProjectViewer-0.0.2-linux-x64/projectviewer --runs 9
+```
+
+验证覆盖 MPP / 大写 MPP / MPT 的 MIME 识别、GIO 应用列表、deb 缓存更新脚本、中文及空格文件名、XML 启动导入、运行中 MPP URI 导入，以及通过桌面入口再次打开文件。发布工作流会执行文件关联和导入测试。
+
+2026-12-03 本机 Release 对比：在同一 Xvfb、软件渲染环境下各测 9 次，从创建进程到原生首帧信号的中位数由 241.9 ms 降至 214.8 ms，约缩短 11%。机器文件缓存未清空，这不是磁盘冷缓存结果，也不代表所有桌面环境的启动时间。运行中应用接收另一个 MPP 文件的进程转交约为 29 ms，文件解析时间另计。
+
+若重装相同版本号的本地 deb，请先关闭旧应用，再执行（按实际路径替换）：
+
+```bash
+sudo apt install --reinstall ./dist/projectviewer_0.0.2_amd64.deb
+```

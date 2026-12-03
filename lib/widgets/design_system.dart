@@ -14,10 +14,19 @@ abstract final class LensColors {
   static const amber = Color(0xFFB45309);
 }
 
-ThemeData lensTheme() => ThemeData(
+ThemeData lensTheme({bool includeProjectFonts = true}) => ThemeData(
   useMaterial3: true,
-  fontFamily: 'NotoSansSC',
+  fontFamily: 'ProjectViewerUI',
+  fontFamilyFallback: includeProjectFonts ? const ['NotoSansSC'] : const [],
   scaffoldBackgroundColor: LensColors.background,
+  dialogTheme: const DialogThemeData(
+    backgroundColor: LensColors.background,
+    surfaceTintColor: Colors.transparent,
+  ),
+  drawerTheme: const DrawerThemeData(
+    backgroundColor: LensColors.background,
+    surfaceTintColor: Colors.transparent,
+  ),
   colorScheme: ColorScheme.fromSeed(
     seedColor: LensColors.primary,
     primary: LensColors.primary,
@@ -291,7 +300,14 @@ void showInformation(BuildContext context, String title, String message) {
       ),
       content: SizedBox(
         width: 400,
-        child: Text(message, style: const TextStyle(fontSize: 13, height: 1.9)),
+        child: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 13,
+            height: 1.9,
+            fontFamily: 'NotoSansSC',
+          ),
+        ),
       ),
       actions: [
         LensButton(
