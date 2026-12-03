@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.0.1"
 #endif
 #define RepoRoot SourcePath + "\.."
 #define SourceDir RepoRoot + "\build\windows\x64\runner\Release"

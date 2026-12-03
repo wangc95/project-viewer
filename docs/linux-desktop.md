@@ -11,9 +11,9 @@
 
 | 产物 | 用途 |
 | --- | --- |
-| `ProjectViewer-0.2.0-linux-x64/projectviewer` | 直接启动程序 |
-| `ProjectViewer-0.2.0-linux-x64.tar.gz` | 完整的可搬移便携目录 |
-| `projectviewer_0.2.0_amd64.deb` | Ubuntu / Debian 格式安装包 |
+| `ProjectViewer-0.0.1-linux-x64/projectviewer` | 直接启动程序 |
+| `ProjectViewer-0.0.1-linux-x64.tar.gz` | 完整的可搬移便携目录 |
+| `projectviewer_0.0.1_amd64.deb` | Ubuntu / Debian 格式安装包 |
 | `SHA256SUMS` | SHA-256 文件校验 |
 | `build-info.json` | 构建系统、版本与运行库依赖 |
 
@@ -35,7 +35,7 @@
 
 ```bash
 ./scripts/smoke-linux.sh
-./scripts/smoke-linux.sh dist/ProjectViewer-0.2.0-linux-x64/projectviewer
+./scripts/smoke-linux.sh dist/ProjectViewer-0.0.1-linux-x64/projectviewer
 cd dist && sha256sum -c SHA256SUMS
 ```
 

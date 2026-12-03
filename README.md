@@ -26,7 +26,7 @@ flutter run -d linux
 
 ## Tag 发布与安装包
 
-推送版本 tag（例如 `v0.2.0`）会自动校验它与 `pubspec.yaml` 版本一致，并在 GitHub Actions 的 x64 runner 上构建 Linux 和 Windows 桌面包。两个平台构建成功后，工作流会创建或更新对应的 GitHub Release 并上传安装包及 SHA-256 校验文件。
+推送版本 tag（例如 `v0.0.1`）会自动校验它与 `pubspec.yaml` 版本一致，并在 GitHub Actions 的 x64 runner 上构建 Linux 和 Windows 桌面包。两个平台构建成功后，工作流会创建或更新对应的 GitHub Release 并上传安装包及 SHA-256 校验文件。
 
 - Linux：`.deb` 安装包与便携版 `.tar.gz`。
 - Windows：Inno Setup 安装程序 `.exe` 与便携版 `.zip`；均包含本地 MPP 解析器和对应平台的 Java 运行时。
@@ -37,21 +37,21 @@ flutter run -d linux
 
 发布 tag 后，GitHub Actions 会在 Ubuntu 24.04 x86_64 上构建 Linux 原生桌面包；安装运行不需要 Flutter SDK 或单独安装 Java：
 
-- `dist/ProjectViewer-0.2.0-linux-x64/projectviewer`：直接运行的便携版入口。
-- `dist/ProjectViewer-0.2.0-linux-x64.tar.gz`：完整便携压缩包。
-- `dist/projectviewer_0.2.0_amd64.deb`：Ubuntu 安装包，安装后可在应用菜单打开 ProjectViewer。
+- `dist/ProjectViewer-0.0.1-linux-x64/projectviewer`：直接运行的便携版入口。
+- `dist/ProjectViewer-0.0.1-linux-x64.tar.gz`：完整便携压缩包。
+- `dist/projectviewer_0.0.1_amd64.deb`：Ubuntu 安装包，安装后可在应用菜单打开 ProjectViewer。
 - `dist/SHA256SUMS`：安装包及压缩包的校验值。
 
 直接运行：
 
 ```bash
-./dist/ProjectViewer-0.2.0-linux-x64/projectviewer
+./dist/ProjectViewer-0.0.1-linux-x64/projectviewer
 ```
 
 如需安装到系统，由用户执行（需要管理员权限；本次仅构建，未安装）：
 
 ```bash
-sudo apt install ./dist/projectviewer_0.2.0_amd64.deb
+sudo apt install ./dist/projectviewer_0.0.1_amd64.deb
 ```
 
 一键重新构建和打包：
