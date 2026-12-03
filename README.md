@@ -1,4 +1,4 @@
-# ProjectViewer · mpp-viewer
+# ProjectViewer · project-viewer
 
 基于 Flutter 的 Microsoft Project 文件查看器。按 Calicat 设计实现欢迎页、甘特图和任务表，适用于桌面窗口，同时支持窄屏横向滚动。
 

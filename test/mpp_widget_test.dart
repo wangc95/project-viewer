@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:mpp_viewer/screens/workspace_screen.dart';
-import 'package:mpp_viewer/screens/welcome_screen.dart';
-import 'package:mpp_viewer/main.dart';
-import 'package:mpp_viewer/services/project_importer.dart';
-import 'package:mpp_viewer/widgets/design_system.dart';
+import 'package:project_viewer/screens/workspace_screen.dart';
+import 'package:project_viewer/screens/welcome_screen.dart';
+import 'package:project_viewer/main.dart';
+import 'package:project_viewer/services/project_importer.dart';
+import 'package:project_viewer/widgets/design_system.dart';
 
 void main() {
   testWidgets('welcome file import opens the actual MPP workspace', (

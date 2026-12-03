@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:mpp_viewer/services/recent_documents.dart';
+import 'package:project_viewer/services/recent_documents.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

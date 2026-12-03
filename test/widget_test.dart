@@ -1,13 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpp_viewer/main.dart';
-import 'package:mpp_viewer/models/project.dart';
-import 'package:mpp_viewer/screens/gantt_view.dart';
-import 'package:mpp_viewer/screens/workspace_screen.dart';
-import 'package:mpp_viewer/screens/welcome_screen.dart';
-import 'package:mpp_viewer/services/recent_documents.dart';
-import 'package:mpp_viewer/widgets/design_system.dart';
+import 'package:project_viewer/main.dart';
+import 'package:project_viewer/models/project.dart';
+import 'package:project_viewer/screens/gantt_view.dart';
+import 'package:project_viewer/screens/workspace_screen.dart';
+import 'package:project_viewer/screens/welcome_screen.dart';
+import 'package:project_viewer/services/recent_documents.dart';
+import 'package:project_viewer/widgets/design_system.dart';
 
 void main() {
   Future<void> desktop(

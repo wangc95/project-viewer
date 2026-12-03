@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpp_viewer/models/project.dart';
+import 'package:project_viewer/models/project.dart';
 
 void main() {
   test('MSPDI imports namespaces, hierarchy, resources, dependencies and milestones', () {

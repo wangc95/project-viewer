@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpp_viewer/models/project.dart';
-import 'package:mpp_viewer/services/project_importer.dart';
+import 'package:project_viewer/models/project.dart';
+import 'package:project_viewer/services/project_importer.dart';
 
 void main() {
   final ready = File('build/mpp-parser/runtime/bin/java').existsSync();

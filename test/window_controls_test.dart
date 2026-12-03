@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpp_viewer/main.dart';
-import 'package:mpp_viewer/widgets/window_controls.dart';
+import 'package:project_viewer/main.dart';
+import 'package:project_viewer/widgets/window_controls.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
