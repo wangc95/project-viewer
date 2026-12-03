@@ -120,3 +120,5 @@ assets/
 项目采用仓库中的 Apache-2.0 许可证，字体许可证见 `assets/fonts/LICENSE.txt`。
 
 MPP 解析库为 LGPL-2.1-or-later，作为可替换的独立 JAR 打包；发行包附依赖许可证和对应源码。Java 运行时保留原始 legal 通知。
+
+Windows 安装包使用 Inno Setup 简体中文语言文件 `packaging/ChineseSimplified.isl`（非官方翻译，Inno Setup 安装时不会自带），其许可证见 `packaging/LICENSE-InnoSetup.txt`。

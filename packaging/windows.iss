@@ -28,7 +28,11 @@ RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; ChineseSimplified.isl is an unofficial Inno Setup translation and is not
+; installed by Inno Setup itself, so it is vendored next to this script.
+; MessagesFile entries are merged left to right and later files win, so
+; Default.isl goes first and the translation overrides it.
+Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
