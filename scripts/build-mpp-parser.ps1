@@ -41,8 +41,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not prepare parser license notices and s
 $Fixture = Join-Path $Root 'test\fixtures\mpp\baseline.mpp'
 $SmokeOutput = Join-Path $Root 'build\mpp-parser-smoke.json'
 $Classpath = (Join-Path $Output 'projectviewer-mpp-parser.jar') + ';' + (Join-Path $Lib '*')
-& (Join-Path $Runtime 'bin\java.exe') -Xmx512m -Djava.awt.headless=true `
-  -cp $Classpath com.projectviewer.parser.MppParser $Fixture $SmokeOutput
+# Pass the JVM flags as an array: an unquoted -Djava.awt.headless=true token is
+# split at the first dot by PowerShell's argument parser into two arguments.
+$JavaArgs = @('-Xmx512m', '-Djava.awt.headless=true', '-cp', $Classpath,
+  'com.projectviewer.parser.MppParser', $Fixture, $SmokeOutput)
+& (Join-Path $Runtime 'bin\java.exe') @JavaArgs
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SmokeOutput)) {
   throw 'Bundled Windows Java runtime failed the MPP parser smoke test.'
 }
