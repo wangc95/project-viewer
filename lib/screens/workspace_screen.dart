@@ -103,11 +103,7 @@ class TaskVisibilityCache {
     }
 
     final result = <ProjectTask>[];
-    final applyCollapse =
-        grouped &&
-        query.isEmpty &&
-        filter == TaskFilter.all &&
-        resourceFilter == null;
+    final applyCollapse = grouped;
     int? collapsedLevel;
     for (var i = 0; i < _tasks.length; i++) {
       final task = _tasks[i];

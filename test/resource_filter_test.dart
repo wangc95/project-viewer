@@ -205,6 +205,9 @@ void main() {
     expect(visibleIds(tester), [1]);
 
     await choose(tester, '李娜');
+    expect(visibleIds(tester), [1]);
+    await tester.tap(find.byTooltip('展开所有阶段'));
+    await tester.pumpAndSettle();
     expect(visibleIds(tester), [1, 2, 3]);
     expect(find.byTooltip('筛选资源：李娜'), findsOneWidget);
     expect(find.byIcon(Icons.filter_alt), findsOneWidget);
@@ -216,6 +219,12 @@ void main() {
     );
 
     await tester.tap(find.text('任务表'));
+    await tester.pumpAndSettle();
+    expect(visibleIds(tester), [1, 2, 3]);
+    await tester.tap(find.byTooltip('折叠所有阶段'));
+    await tester.pumpAndSettle();
+    expect(visibleIds(tester), [1]);
+    await tester.tap(find.byTooltip('展开所有阶段'));
     await tester.pumpAndSettle();
     expect(visibleIds(tester), [1, 2, 3]);
     expect(find.byTooltip('筛选资源名称：李娜'), findsOneWidget);
@@ -236,7 +245,7 @@ void main() {
     expect(find.text('没有符合筛选条件的任务'), findsOneWidget);
     await tester.tap(find.text('清除筛选'));
     await tester.pumpAndSettle();
-    expect(visibleIds(tester), [1]);
+    expect(visibleIds(tester), [1, 2, 3, 4, 5]);
     expect(find.byTooltip('筛选资源：全部资源'), findsOneWidget);
     expect(find.text('清除筛选'), findsNothing);
   });

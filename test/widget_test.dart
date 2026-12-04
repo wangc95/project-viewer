@@ -122,8 +122,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('关键任务').last);
       await tester.pumpAndSettle();
+      expect(find.text('详细设计评审'), findsNothing);
+      await tester.tap(find.byTooltip('展开所有阶段'));
+      await tester.pumpAndSettle();
       expect(find.text('详细设计评审'), findsOneWidget);
       expect(find.text('需求调研与现状分析'), findsNothing);
+      await tester.tap(find.byTooltip('折叠所有阶段'));
+      await tester.pumpAndSettle();
+      expect(find.text('详细设计评审'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

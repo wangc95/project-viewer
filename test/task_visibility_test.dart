@@ -30,7 +30,7 @@ ProjectTask task(
   resource: resource,
 );
 
-// Deliberately retain the original implementation as a behavioral oracle.
+// Straightforward reference for matching and grouped collapse semantics.
 List<ProjectTask> reference(
   Project project, {
   String query = '',
@@ -74,11 +74,7 @@ List<ProjectTask> reference(
     if (collapsedLevel != null && task.level <= collapsedLevel) {
       collapsedLevel = null;
     }
-    if (collapsedLevel != null &&
-        grouped &&
-        query.isEmpty &&
-        filter == TaskFilter.all &&
-        resourceFilter == null) {
+    if (collapsedLevel != null && grouped) {
       continue;
     }
     if (task.summary) {
@@ -186,6 +182,40 @@ void main() {
     }
   });
 
+  test('filtered collapse respects nested phases and matching ancestors', () {
+    final cache = TaskVisibilityCache(
+      Project(
+        name: 'nested',
+        tasks: [
+          task(1, name: 'Parent', summary: true),
+          task(2, name: 'Nested', level: 2, summary: true),
+          task(3, name: 'target', level: 3, resource: 'Alice', critical: true),
+          task(4, name: 'target', level: 2, resource: 'Alice', critical: true),
+          task(5, name: 'Other phase', summary: true),
+          task(6, name: 'other', level: 2, resource: 'Bob'),
+        ],
+      ),
+    );
+    List<int> ids({Set<int> collapsed = const {}, bool grouped = true}) => cache
+        .visibleTasks(
+          query: 'target',
+          filter: TaskFilter.critical,
+          resourceFilter: 'Alice',
+          collapsed: collapsed,
+          grouped: grouped,
+        )
+        .map((task) => task.id)
+        .toList();
+    expect(ids(), [1, 2, 3, 4]);
+    expect(ids(collapsed: Set<int>.unmodifiable({2})), [1, 2, 4]);
+    expect(ids(collapsed: Set<int>.unmodifiable({1, 2})), [1]);
+    expect(ids(collapsed: Set<int>.unmodifiable({1, 2}), grouped: false), [
+      3,
+      4,
+    ]);
+    expect(ids(), [1, 2, 3, 4]);
+  });
+
   test('deep summary ancestry includes all matching descendants', () {
     const depth = 20000;
     final project = Project(
@@ -226,7 +256,6 @@ void main() {
       expect(ids(cache.visibleTasks(collapsed: collapsed)), [1, 3, 4, 5, 6]);
       expect(ids(cache.visibleTasks(query: ' ', collapsed: collapsed)), [
         1,
-        2,
         3,
         4,
         5,
@@ -353,6 +382,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(gantt().tasks.map((task) => task.id), [1]);
       gantt().onResourceFilterChanged!('Alice');
+      await tester.pumpAndSettle();
+      expect(gantt().tasks.map((task) => task.id), [1]);
+      gantt().onToggle(project.tasks.first);
       await tester.pumpAndSettle();
       expect(gantt().tasks.map((task) => task.id), [1, 2]);
       gantt().onSelect(project.tasks.last);

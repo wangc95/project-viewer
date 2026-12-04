@@ -54,17 +54,22 @@ class TaskName extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
-              task.name,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: task.summary ? FontWeight.w600 : FontWeight.w400,
-                color: task.critical && highlightCritical
-                    ? palette.isDark
-                          ? palette.red
-                          : const Color(0xFFB91C1C)
-                    : palette.ink,
+            child: Tooltip(
+              message: task.name,
+              child: Text(
+                task.name,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: task.summary ? FontWeight.w600 : FontWeight.w400,
+                  color: task.critical && highlightCritical
+                      ? palette.isDark
+                            ? palette.red
+                            : const Color(0xFFB91C1C)
+                      : palette.ink,
+                ),
               ),
             ),
           ),
