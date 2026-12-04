@@ -79,7 +79,12 @@ void main() {
     await tester.pump();
     expect(find.text('王磊'), findsOneWidget);
     expect(
-      find.descendant(of: find.byType(ListView), matching: find.text('李娜')),
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is ListView && widget.itemExtent == 36,
+        ),
+        matching: find.text('李娜'),
+      ),
       findsNothing,
     );
     expect(visibleIds(tester), [1, 2, 3, 4, 5]);
@@ -90,7 +95,12 @@ void main() {
     await tester.tap(find.byTooltip('清空资源搜索'));
     await tester.pump();
     expect(
-      find.descendant(of: find.byType(ListView), matching: find.text('李娜')),
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is ListView && widget.itemExtent == 36,
+        ),
+        matching: find.text('李娜'),
+      ),
       findsOneWidget,
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

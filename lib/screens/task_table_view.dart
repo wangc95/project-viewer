@@ -3,9 +3,10 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
+import '../models/task_column.dart';
 import '../widgets/design_system.dart';
+import '../widgets/task_column_header.dart';
 import '../widgets/task_name.dart';
-import '../widgets/resource_filter_header.dart';
 
 class TaskTableView extends StatefulWidget {
   const TaskTableView({
@@ -21,7 +22,15 @@ class TaskTableView extends StatefulWidget {
     this.resourceOptions = const [],
     this.resourceFilter,
     this.onResourceFilterChanged,
+    this.columnWidths = const {},
+    this.columnFilters = const {},
+    this.onColumnFilterChanged,
+    this.onColumnWidthChanged,
   });
+  final Map<TaskColumn, double> columnWidths;
+  final Map<TaskColumn, ColumnFilter> columnFilters;
+  final void Function(TaskColumn, ColumnFilter?)? onColumnFilterChanged;
+  final void Function(TaskColumn, double?)? onColumnWidthChanged;
   final List<ProjectTask> tasks;
   final List<String> resourceOptions;
   final String? resourceFilter;
@@ -46,11 +55,32 @@ class _TaskTableViewState extends State<TaskTableView> {
 
   LensPalette get palette => LensColors.of(context);
 
+  double _columnWidth(TaskColumn column) {
+    final width = widget.columnWidths[column] ?? column.defaultWidth();
+    return math.max(
+      column.minWidth,
+      width.isFinite ? width : column.defaultWidth(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final width = math.max(1100.0, constraints.maxWidth);
-      final noteWidth = width - 922 + (widget.showResources ? 0 : 140);
+      final columns = TaskColumn.values
+          .where(
+            (column) =>
+                (column != TaskColumn.resource || widget.showResources) &&
+                (column != TaskColumn.notes || widget.showNotes),
+          )
+          .toList(growable: false);
+      final widths = {
+        for (final column in columns) column: _columnWidth(column),
+      };
+      final columnsWidth = widths.values.fold(0.0, (sum, width) => sum + width);
+      final width = constraints.maxWidth.isFinite
+          ? math.max(columnsWidth, constraints.maxWidth)
+          : columnsWidth;
+      final fillerWidth = width - columnsWidth;
       return Container(
         color: palette.surface,
         child: Scrollbar(
@@ -65,7 +95,7 @@ class _TaskTableViewState extends State<TaskTableView> {
               height: constraints.maxHeight,
               child: Column(
                 children: [
-                  _header(noteWidth),
+                  _header(columns, widths, fillerWidth),
                   Expanded(
                     child: widget.tasks.isEmpty
                         ? Center(
@@ -81,8 +111,12 @@ class _TaskTableViewState extends State<TaskTableView> {
                               controller: vertical,
                               itemCount: widget.tasks.length,
                               itemExtent: widget.dense ? 32 : 40,
-                              itemBuilder: (context, index) =>
-                                  _row(widget.tasks[index], noteWidth),
+                              itemBuilder: (context, index) => _row(
+                                widget.tasks[index],
+                                columns,
+                                widths,
+                                fillerWidth,
+                              ),
                             ),
                           ),
                   ),
@@ -99,7 +133,6 @@ class _TaskTableViewState extends State<TaskTableView> {
     String text,
     double width, {
     Color? color,
-    bool header = false,
     bool center = false,
   }) => SizedBox(
     width: width,
@@ -107,18 +140,20 @@ class _TaskTableViewState extends State<TaskTableView> {
       padding: EdgeInsets.symmetric(horizontal: center ? 0 : 8),
       child: Text(
         text,
+        maxLines: 1,
+        softWrap: false,
         overflow: TextOverflow.ellipsis,
         textAlign: center ? TextAlign.center : TextAlign.left,
-        style: TextStyle(
-          fontSize: header ? 11 : 12,
-          color: color ?? palette.text,
-          fontWeight: header ? FontWeight.w600 : FontWeight.normal,
-        ),
+        style: TextStyle(fontSize: 12, color: color ?? palette.text),
       ),
     ),
   );
 
-  Widget _header(double noteWidth) => Container(
+  Widget _header(
+    List<TaskColumn> columns,
+    Map<TaskColumn, double> widths,
+    double fillerWidth,
+  ) => Container(
     height: 42,
     decoration: BoxDecoration(
       color: palette.surfaceVariant,
@@ -126,28 +161,30 @@ class _TaskTableViewState extends State<TaskTableView> {
     ),
     child: Row(
       children: [
-        _cell('ID', 48, header: true, center: true),
-        _cell('模式', 40, header: true),
-        _cell('任务名称', 250, header: true),
-        _cell('工期', 66, header: true),
-        _cell('开始日期', 92, header: true),
-        _cell('完成日期', 92, header: true),
-        _cell('前置任务', 84, header: true),
-        if (widget.showResources)
-          ResourceFilterHeader(
-            label: '资源名称',
-            width: 140,
+        for (final column in columns)
+          TaskColumnHeader(
+            column: column,
+            width: widths[column]!,
+            filter: widget.columnFilters[column],
+            onFilterChanged: (value) =>
+                widget.onColumnFilterChanged?.call(column, value),
+            onWidthChanged: (value) =>
+                widget.onColumnWidthChanged?.call(column, value),
             resources: widget.resourceOptions,
-            value: widget.resourceFilter,
-            onChanged: widget.onResourceFilterChanged,
+            resourceFilter: widget.resourceFilter,
+            onResourceFilterChanged: widget.onResourceFilterChanged,
           ),
-        _cell('完成百分比', 110, header: true),
-        _cell(widget.showNotes ? '备注' : '', noteWidth, header: true),
+        if (fillerWidth > 0) SizedBox(width: fillerWidth),
       ],
     ),
   );
 
-  Widget _row(ProjectTask task, double noteWidth) => Material(
+  Widget _row(
+    ProjectTask task,
+    List<TaskColumn> columns,
+    Map<TaskColumn, double> widths,
+    double fillerWidth,
+  ) => Material(
     color: widget.selectedId == task.id
         ? palette.lavender
         : task.summary
@@ -161,87 +198,103 @@ class _TaskTableViewState extends State<TaskTableView> {
         ),
         child: Row(
           children: [
-            _cell('${task.id}', 48, color: palette.muted, center: true),
-            SizedBox(
-              width: 40,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Icon(
-                  task.milestone
-                      ? Icons.diamond_outlined
-                      : Icons.auto_awesome_motion_outlined,
-                  size: 14,
-                  color: task.milestone ? palette.amber : palette.primary,
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 250,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: TaskName(
-                  task: task,
-                  collapsed: widget.collapsed.contains(task.id),
-                  onToggle: () => widget.onToggle(task),
-                ),
-              ),
-            ),
-            _cell(task.duration, 66),
-            _cell(dateLabel(task.start), 92),
-            _cell(dateLabel(task.finish), 92),
-            _cell(
-              task.predecessor.isEmpty ? '—' : task.predecessor,
-              84,
-              color: palette.primary,
-            ),
-            if (widget.showResources)
-              SizedBox(width: 140, child: _resource(task.resource)),
-            SizedBox(
-              width: 110,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 8, right: 12),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 48,
-                      child: ProgressTrack(
-                        task.progress,
-                        color: task.progress == 100
-                            ? palette.green
-                            : palette.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        '${task.progress}%',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: task.progress == 100
-                              ? palette.green
-                              : palette.muted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            _cell(
-              widget.showNotes
-                  ? task.summary
-                        ? '${task.progress == 100 ? '已完成' : '阶段汇总'} · ${task.duration}'
-                        : task.notes
-                  : '',
-              noteWidth,
-              color: palette.muted,
-            ),
+            for (final column in columns)
+              _rowCell(task, column, widths[column]!),
+            if (fillerWidth > 0) SizedBox(width: fillerWidth),
           ],
         ),
       ),
     ),
   );
+
+  Widget _rowCell(
+    ProjectTask task,
+    TaskColumn column,
+    double width,
+  ) => switch (column) {
+    TaskColumn.id => _cell(
+      '${task.id}',
+      width,
+      color: palette.muted,
+      center: true,
+    ),
+    TaskColumn.mode => SizedBox(
+      width: width,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Icon(
+          task.milestone
+              ? Icons.diamond_outlined
+              : Icons.auto_awesome_motion_outlined,
+          size: 14,
+          color: task.milestone ? palette.amber : palette.primary,
+        ),
+      ),
+    ),
+    TaskColumn.name => SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: TaskName(
+          task: task,
+          collapsed: widget.collapsed.contains(task.id),
+          onToggle: () => widget.onToggle(task),
+        ),
+      ),
+    ),
+    TaskColumn.duration => _cell(task.duration, width),
+    TaskColumn.start => _cell(dateLabel(task.start), width),
+    TaskColumn.finish => _cell(dateLabel(task.finish), width),
+    TaskColumn.predecessor => _cell(
+      task.predecessor.isEmpty ? '—' : task.predecessor,
+      width,
+      color: palette.primary,
+    ),
+    TaskColumn.resource => SizedBox(
+      width: width,
+      child: _resource(task.resource),
+    ),
+    TaskColumn.progress => SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 8, right: 12),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              SizedBox(
+                width: math.min(48.0, math.max(0.0, constraints.maxWidth - 40)),
+                child: ProgressTrack(
+                  task.progress,
+                  color: task.progress == 100 ? palette.green : palette.primary,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '${task.progress}%',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: task.progress == 100 ? palette.green : palette.muted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+    TaskColumn.notes => _cell(
+      task.summary
+          ? '${task.progress == 100 ? '已完成' : '阶段汇总'} · ${task.duration}'
+          : task.notes,
+      width,
+      color: palette.muted,
+    ),
+  };
 
   Widget _resource(String name) {
     if (name.isEmpty) {
@@ -270,6 +323,8 @@ class _TaskTableViewState extends State<TaskTableView> {
         Expanded(
           child: Text(
             name,
+            maxLines: 1,
+            softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: palette.text),
           ),

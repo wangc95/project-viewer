@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
+import '../models/task_column.dart';
 import '../widgets/design_system.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
@@ -31,6 +32,11 @@ class TaskVisibilityCache {
       _resources.add(names);
       resources.addAll(names);
       _searchText.add('${task.name} ${task.resource} ${task.id}'.toLowerCase());
+      _columnValues.add({
+        for (final column in TaskColumn.values)
+          column: column.value(task).trim().toLowerCase(),
+      });
+      _predecessors.add(task.links.map((link) => link.id).toSet());
       // A summary's descendants end at the first equal/lower-level task,
       // including non-summary boundaries and irregular level jumps.
       while (summaries.isNotEmpty &&
@@ -40,13 +46,24 @@ class TaskVisibilityCache {
       if (task.summary) summaries.add(i);
     }
     resourceOptions = List<String>.unmodifiable(resources.toList()..sort());
+    criticalCount = _tasks.where((task) => task.critical).length;
+    summaryCount = _tasks.where((task) => task.summary).length;
+    milestoneCount = _tasks.where((task) => task.milestone).length;
+    progress = project.progress;
+    start = _tasks.isEmpty ? DateTime(2000) : project.start;
+    finish = _tasks.isEmpty ? start : project.finish;
   }
 
   final List<ProjectTask> _tasks;
   final _resources = <Set<String>>[];
   final _searchText = <String>[];
+  final _columnValues = <Map<TaskColumn, String>>[];
+  final _predecessors = <Set<int>>[];
   late final List<int> _descendantEnds;
   late final List<String> resourceOptions;
+  late final int criticalCount, summaryCount, milestoneCount, progress;
+  late final DateTime start, finish;
+  int visibleLeafCount = 0;
   ({
     String query,
     TaskFilter filter,
@@ -55,6 +72,7 @@ class TaskVisibilityCache {
     bool ascending,
     bool milestones,
     Set<int> collapsed,
+    Map<TaskColumn, ColumnFilter> columnFilters,
   })?
   _state;
   List<ProjectTask>? _visible;
@@ -67,6 +85,7 @@ class TaskVisibilityCache {
     bool ascending = true,
     bool milestones = true,
     Set<int> collapsed = const <int>{},
+    Map<TaskColumn, ColumnFilter> columnFilters = const {},
   }) {
     final state = (
       query: query,
@@ -76,6 +95,7 @@ class TaskVisibilityCache {
       ascending: ascending,
       milestones: milestones,
       collapsed: collapsed,
+      columnFilters: columnFilters,
     );
     // Exact field equality and immutable-set identity, never a hash-only key.
     if (_state == state) return _visible!;
@@ -91,6 +111,35 @@ class TaskVisibilityCache {
                   ? resources.isEmpty
                   : resources.contains(resourceFilter))) &&
           _searchText[i].contains(normalizedQuery) &&
+          columnFilters.entries.every((entry) {
+            final column = entry.key, condition = entry.value;
+            if (!condition.isActive) return true;
+            if (column == TaskColumn.resource) {
+              if (condition.operator == ColumnFilterOperator.empty) {
+                return resources.isEmpty;
+              }
+              if (condition.operator == ColumnFilterOperator.notEmpty) {
+                return resources.isNotEmpty;
+              }
+              return resources.any(
+                (value) => condition.matchesValue(column, value),
+              );
+            }
+            if (column == TaskColumn.predecessor) {
+              if (condition.operator == ColumnFilterOperator.empty) {
+                return _predecessors[i].isEmpty;
+              }
+              if (condition.operator == ColumnFilterOperator.notEmpty) {
+                return _predecessors[i].isNotEmpty;
+              }
+              final id = int.tryParse(condition.text.trim());
+              if (id != null &&
+                  condition.operator != ColumnFilterOperator.range) {
+                return _predecessors[i].contains(id);
+              }
+            }
+            return condition.matchesValue(column, _columnValues[i][column]!);
+          }) &&
           switch (filter) {
             TaskFilter.all => true,
             TaskFilter.active => task.progress > 0 && task.progress < 100,
@@ -131,6 +180,7 @@ class TaskVisibilityCache {
             ascending ? a.start.compareTo(b.start) : b.start.compareTo(a.start),
       );
     }
+    visibleLeafCount = result.where((task) => !task.summary).length;
     _state = state;
     return _visible = List<ProjectTask>.unmodifiable(result);
   }
@@ -165,6 +215,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   final searchController = TextEditingController();
   String query = '';
   String? resourceFilter;
+  Map<TaskColumn, ColumnFilter> columnFilters = const {};
+  final columnWidths = <ProjectView, Map<TaskColumn, double>>{
+    for (final view in ProjectView.values) view: const {},
+  };
   late TaskVisibilityCache _visibility;
   List<String> get resourceOptions => _visibility.resourceOptions;
   bool grouped = true, ascending = true, dense = false;
@@ -188,6 +242,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       selected = null;
       // Resource names and task IDs belong to the previous project.
       resourceFilter = null;
+      columnFilters = const {};
+      for (final view in ProjectView.values) {
+        columnWidths[view] = const {};
+      }
       if (scaffoldKey.currentState?.isEndDrawerOpen ?? false) {
         scaffoldKey.currentState?.closeEndDrawer();
       }
@@ -216,7 +274,33 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     ascending: ascending,
     milestones: milestones,
     collapsed: collapsed,
+    columnFilters: columnFilters,
   );
+
+  void changeColumnFilter(TaskColumn column, ColumnFilter? value) =>
+      setState(() {
+        final next = {...columnFilters};
+        if (value == null || !value.isActive) {
+          next.remove(column);
+        } else {
+          next[column] = value;
+        }
+        columnFilters = Map.unmodifiable(next);
+      });
+
+  void changeColumnWidth(
+    ProjectView target,
+    TaskColumn column,
+    double? value,
+  ) => setState(() {
+    final next = {...columnWidths[target]!};
+    if (value == null) {
+      next.remove(column);
+    } else if (value.isFinite) {
+      next[column] = value.clamp(column.minWidth, 1200).toDouble();
+    }
+    columnWidths[target] = Map.unmodifiable(next);
+  });
 
   void toggle(ProjectTask task) => setState(() {
     final next = {...collapsed};
@@ -255,6 +339,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     baseline: baseline,
                     zoom: zoom,
                     showResources: showResources,
+                    columnWidths: columnWidths[ProjectView.gantt]!,
+                    columnFilters: columnFilters,
+                    onColumnFilterChanged: changeColumnFilter,
+                    onColumnWidthChanged: (column, width) =>
+                        changeColumnWidth(ProjectView.gantt, column, width),
                     resourceOptions: resourceOptions,
                     resourceFilter: resourceFilter,
                     onResourceFilterChanged: (value) =>
@@ -268,6 +357,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     selectedId: selected?.id,
                     dense: dense,
                     showResources: showResources,
+                    columnWidths: columnWidths[ProjectView.table]!,
+                    columnFilters: columnFilters,
+                    onColumnFilterChanged: changeColumnFilter,
+                    onColumnWidthChanged: (column, width) =>
+                        changeColumnWidth(ProjectView.table, column, width),
                     resourceOptions: resourceOptions,
                     resourceFilter: resourceFilter,
                     onResourceFilterChanged: (value) =>
@@ -599,9 +693,35 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             }),
           ),
         ),
+        for (final entry in columnFilters.entries) ...[
+          const SizedBox(width: 8),
+          Tooltip(
+            message: '${entry.key.label}：${entry.value.description}',
+            child: LensButton(
+              '${entry.key.label}筛选',
+              icon: Icons.close_rounded,
+              color: colors.primary,
+              onPressed: () => changeColumnFilter(entry.key, null),
+            ),
+          ),
+        ],
+        if (resourceFilter != null) ...[
+          const SizedBox(width: 8),
+          Tooltip(
+            message: '资源：${resourceFilter!.isEmpty ? '未分配' : resourceFilter!}',
+            child: LensButton(
+              '资源筛选',
+              icon: Icons.close_rounded,
+              color: colors.primary,
+              onPressed: () => setState(() => resourceFilter = null),
+            ),
+          ),
+        ],
         if (query.isNotEmpty ||
             filter != TaskFilter.all ||
-            resourceFilter != null) ...[
+            resourceFilter != null ||
+            columnFilters.isNotEmpty ||
+            !milestones) ...[
           const SizedBox(width: 8),
           LensButton(
             '清除筛选',
@@ -612,6 +732,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               query = '';
               filter = TaskFilter.all;
               resourceFilter = null;
+              columnFilters = const {};
               milestones = true;
               searchController.clear();
             }),
@@ -703,7 +824,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            '当前以只读模式查看，源文件未被修改。关键路径共 ${widget.project.tasks.where((t) => t.critical).length} 个任务。',
+            '当前以只读模式查看，源文件未被修改。关键路径共 ${_visibility.criticalCount} 个任务。',
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: colors.warningText),
           ),
@@ -729,31 +850,31 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       Text(
         view == ProjectView.gantt
             ? '${widget.project.tasks.length} 个任务'
-            : '共 ${tasks.where((t) => !t.summary).length} 条任务记录',
+            : '共 ${_visibility.visibleLeafCount} 条任务记录',
         style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
       Text(
-        '${widget.project.tasks.where((t) => t.summary).length} 个阶段',
+        '${_visibility.summaryCount} 个阶段',
         style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
       Icon(Icons.diamond_outlined, size: 12, color: colors.amber),
       const SizedBox(width: 4),
       Text(
-        '${widget.project.tasks.where((t) => t.milestone).length} 个里程碑',
+        '${_visibility.milestoneCount} 个里程碑',
         style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
       Text(
-        '整体完成 ${widget.project.progress}%',
+        '整体完成 ${_visibility.progress}%',
         style: TextStyle(fontSize: 11, color: colors.primary),
       ),
       const SizedBox(width: 32),
       Text(
         view == ProjectView.gantt
             ? '缩放 ${(zoom * 100).round()}% · 每周 ${(zoom * 40).round()}px'
-            : '${dateLabel(widget.project.start)} — ${dateLabel(widget.project.finish)}',
+            : '${dateLabel(_visibility.start)} — ${dateLabel(_visibility.finish)}',
         style: TextStyle(fontSize: 11, color: colors.muted),
       ),
       const SizedBox(width: 20),

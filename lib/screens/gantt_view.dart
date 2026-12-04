@@ -2,10 +2,12 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../models/gantt_dependencies.dart';
 import '../models/project.dart';
+import '../models/task_column.dart';
 import '../widgets/design_system.dart';
+import '../widgets/task_column_header.dart';
 import '../widgets/task_name.dart';
-import '../widgets/resource_filter_header.dart';
 
 class GanttView extends StatefulWidget {
   const GanttView({
@@ -23,12 +25,20 @@ class GanttView extends StatefulWidget {
     this.resourceOptions = const [],
     this.resourceFilter,
     this.onResourceFilterChanged,
+    this.columnWidths = const {},
+    this.columnFilters = const {},
+    this.onColumnFilterChanged,
+    this.onColumnWidthChanged,
   });
   final Project project;
   final List<ProjectTask> tasks;
   final List<String> resourceOptions;
   final String? resourceFilter;
   final ValueChanged<String?>? onResourceFilterChanged;
+  final Map<TaskColumn, double> columnWidths;
+  final Map<TaskColumn, ColumnFilter> columnFilters;
+  final void Function(TaskColumn, ColumnFilter?)? onColumnFilterChanged;
+  final void Function(TaskColumn, double?)? onColumnWidthChanged;
   final Set<int> collapsed;
   final ValueChanged<ProjectTask> onSelect, onToggle;
   final bool critical, baseline, showResources;
@@ -41,6 +51,24 @@ class GanttView extends StatefulWidget {
 class _GanttViewState extends State<GanttView> {
   final vertical = ScrollController();
   final horizontal = ScrollController();
+  final _dependencies = GanttDependencyCache();
+  late final Listenable _scrollRepaint = Listenable.merge([
+    vertical,
+    horizontal,
+  ]);
+  List<ProjectTask>? _dateTasks;
+  DateTime _start = DateTime(2000);
+  DateTime _finish = DateTime(2000);
+
+  void _updateDates() {
+    if (identical(_dateTasks, widget.project.tasks)) return;
+    _dateTasks = widget.project.tasks;
+    if (_dateTasks!.isNotEmpty) {
+      _start = widget.project.start;
+      _finish = widget.project.finish;
+    }
+  }
+
   @override
   void dispose() {
     vertical.dispose();
@@ -50,96 +78,140 @@ class _GanttViewState extends State<GanttView> {
 
   LensPalette get palette => LensColors.of(context);
 
-  double get tableWidth => widget.showResources ? 640 : 536;
-  static const rowHeight = 34.0;
-  double get weekWidth => 40 * widget.zoom;
-  int get weeks => math.max(
-    20,
-    (widget.project.finish.difference(widget.project.start).inDays / 7).ceil(),
+  List<TaskColumn> get visibleColumns => [
+    TaskColumn.id,
+    TaskColumn.name,
+    TaskColumn.duration,
+    TaskColumn.start,
+    TaskColumn.finish,
+    TaskColumn.predecessor,
+    if (widget.showResources) TaskColumn.resource,
+  ];
+  double columnWidth(TaskColumn column) {
+    final width = widget.columnWidths[column];
+    return width != null && width.isFinite
+        ? math.max(column.minWidth, width)
+        : column.defaultWidth(gantt: true);
+  }
+
+  double get tableWidth => visibleColumns.fold<double>(
+    0,
+    (width, column) => width + columnWidth(column),
   );
+  static const rowHeight = 34.0;
+  static const headerHeight = 46.0;
+  double get weekWidth => 40 * widget.zoom;
+  int get weeks => math.max(20, (_finish.difference(_start).inDays / 7).ceil());
   @override
   Widget build(BuildContext context) {
+    _updateDates();
+    final dependencyIndex = _dependencies.resolve(
+      tasks: widget.tasks,
+      start: _start,
+      weekWidth: weekWidth,
+      demo: widget.project.isDemo,
+    );
+    final origin = tableWidth;
+    final colors = palette;
     return Container(
-      color: palette.surface,
+      color: colors.surface,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final chartWidth = math.max(
             weeks * weekWidth,
-            constraints.maxWidth - tableWidth,
+            constraints.maxWidth - origin,
           );
           return Scrollbar(
             controller: horizontal,
             thumbVisibility: true,
             notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
-            child: SingleChildScrollView(
-              controller: horizontal,
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: tableWidth + chartWidth,
-                height: constraints.maxHeight,
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 46,
-                      child: Row(
-                        children: [_tableHeader(), _timelineHeader(chartWidth)],
+            child: Scrollbar(
+              controller: vertical,
+              thumbVisibility: widget.tasks.isNotEmpty,
+              notificationPredicate: (n) => n.metrics.axis == Axis.vertical,
+              child: Stack(
+                children: [
+                  SingleChildScrollView(
+                    controller: horizontal,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: origin + chartWidth,
+                      height: constraints.maxHeight,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: headerHeight,
+                            child: Row(
+                              children: [
+                                _tableHeader(),
+                                _timelineHeader(chartWidth),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            child: widget.tasks.isEmpty
+                                ? const SizedBox.expand()
+                                : ListView.builder(
+                                    key: const ValueKey('gantt-task-list'),
+                                    controller: vertical,
+                                    primary: false,
+                                    padding: EdgeInsets.zero,
+                                    itemExtent: rowHeight,
+                                    scrollCacheExtent:
+                                        const ScrollCacheExtent.pixels(
+                                          rowHeight * 3,
+                                        ),
+                                    itemCount: widget.tasks.length,
+                                    itemBuilder: (context, index) {
+                                      final task = widget.tasks[index];
+                                      return SizedBox(
+                                        key: ValueKey('gantt-row-${task.id}'),
+                                        height: rowHeight,
+                                        child: Row(
+                                          children: [
+                                            _taskRow(task),
+                                            _chartRow(task, chartWidth),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
-                    Expanded(
-                      child: widget.tasks.isEmpty
-                          ? Center(
-                              child: Text(
-                                '没有符合筛选条件的任务',
-                                style: TextStyle(color: palette.muted),
-                              ),
-                            )
-                          : Scrollbar(
-                              controller: vertical,
-                              thumbVisibility: true,
-                              child: SingleChildScrollView(
-                                controller: vertical,
-                                child: Stack(
-                                  children: [
-                                    Column(
-                                      children: widget.tasks
-                                          .map(
-                                            (task) => SizedBox(
-                                              height: rowHeight,
-                                              child: Row(
-                                                children: [
-                                                  _taskRow(task),
-                                                  _chartRow(task, chartWidth),
-                                                ],
-                                              ),
-                                            ),
-                                          )
-                                          .toList(),
-                                    ),
-                                    Positioned(
-                                      left: tableWidth,
-                                      top: 0,
-                                      width: chartWidth,
-                                      height: widget.tasks.length * rowHeight,
-                                      child: IgnorePointer(
-                                        child: CustomPaint(
-                                          painter: DependencyPainter(
-                                            tasks: widget.tasks,
-                                            start: widget.project.start,
-                                            weekWidth: weekWidth,
-                                            highlight: widget.critical,
-                                            demo: widget.project.isDemo,
-                                            palette: palette,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                  ),
+                  // This is the physical body viewport, not the horizontally
+                  // scrolling, potentially many-thousand-pixel content canvas.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: headerHeight,
+                    bottom: 0,
+                    child: widget.tasks.isEmpty
+                        ? Center(
+                            child: Text(
+                              '没有符合筛选条件的任务',
+                              style: TextStyle(color: colors.muted),
+                            ),
+                          )
+                        : IgnorePointer(
+                            child: CustomPaint(
+                              key: const ValueKey('gantt-dependency-viewport'),
+                              painter: DependencyPainter(
+                                index: dependencyIndex,
+                                vertical: vertical,
+                                horizontal: horizontal,
+                                repaint: _scrollRepaint,
+                                chartOrigin: origin,
+                                chartWidth: chartWidth,
+                                highlight: widget.critical,
+                                palette: colors,
                               ),
                             ),
-                    ),
-                  ],
-                ),
+                          ),
+                  ),
+                ],
               ),
             ),
           );
@@ -174,8 +246,8 @@ class _GanttViewState extends State<GanttView> {
   Widget _tableHeader() => Container(
     width: tableWidth,
     height: 46,
-    decoration: BoxDecoration(
-      color: palette.surfaceVariant,
+    color: palette.surfaceVariant,
+    foregroundDecoration: BoxDecoration(
       border: Border(
         right: BorderSide(color: palette.border),
         bottom: BorderSide(color: palette.border),
@@ -183,19 +255,19 @@ class _GanttViewState extends State<GanttView> {
     ),
     child: Row(
       children: [
-        _cell('ID', 40, center: true, header: true),
-        _cell('任务名称  ↕', 219, header: true),
-        _cell('工期', 56, header: true),
-        _cell('开始', 82, header: true),
-        _cell('完成', 82, header: true),
-        _cell('前置', 56, header: true),
-        if (widget.showResources)
-          ResourceFilterHeader(
-            label: '资源',
-            width: 104,
+        for (final column in visibleColumns)
+          TaskColumnHeader(
+            column: column,
+            width: columnWidth(column),
+            gantt: true,
+            filter: widget.columnFilters[column],
+            onFilterChanged: (value) =>
+                widget.onColumnFilterChanged?.call(column, value),
+            onWidthChanged: (value) =>
+                widget.onColumnWidthChanged?.call(column, value),
             resources: widget.resourceOptions,
-            value: widget.resourceFilter,
-            onChanged: widget.onResourceFilterChanged,
+            resourceFilter: widget.resourceFilter,
+            onResourceFilterChanged: widget.onResourceFilterChanged,
           ),
       ],
     ),
@@ -212,9 +284,10 @@ class _GanttViewState extends State<GanttView> {
     child: InkWell(
       onTap: () => widget.onSelect(task),
       child: Container(
+        key: ValueKey('gantt-table-${task.id}'),
         width: tableWidth,
         height: rowHeight,
-        decoration: BoxDecoration(
+        foregroundDecoration: BoxDecoration(
           border: Border(
             right: BorderSide(color: palette.border),
             bottom: BorderSide(color: palette.rowBorder),
@@ -222,43 +295,51 @@ class _GanttViewState extends State<GanttView> {
         ),
         child: Row(
           children: [
-            _cell('${task.id}', 40, center: true, color: palette.muted),
-            SizedBox(
-              width: 219,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 5, right: 10),
-                child: TaskName(
-                  task: task,
-                  collapsed: widget.collapsed.contains(task.id),
-                  onToggle: () => widget.onToggle(task),
-                  highlightCritical: widget.critical,
+            for (final column in visibleColumns)
+              if (column == TaskColumn.name)
+                SizedBox(
+                  width: columnWidth(column),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 5, right: 10),
+                    child: TaskName(
+                      task: task,
+                      collapsed: widget.collapsed.contains(task.id),
+                      onToggle: () => widget.onToggle(task),
+                      highlightCritical: widget.critical,
+                    ),
+                  ),
+                )
+              else
+                _cell(
+                  _columnValue(column, task),
+                  columnWidth(column),
+                  center: column == TaskColumn.id,
+                  color:
+                      column == TaskColumn.id || column == TaskColumn.resource
+                      ? palette.muted
+                      : column == TaskColumn.predecessor
+                      ? palette.primary
+                      : null,
                 ),
-              ),
-            ),
-            _cell(task.duration, 56),
-            _cell(dateLabel(task.start), 82),
-            _cell(dateLabel(task.finish), 82),
-            _cell(
-              task.predecessor.isEmpty ? '—' : task.predecessor,
-              56,
-              color: palette.primary,
-            ),
-            if (widget.showResources)
-              _cell(
-                task.resource.isEmpty ? '—' : task.resource,
-                104,
-                color: palette.muted,
-              ),
           ],
         ),
       ),
     ),
   );
 
+  String _columnValue(TaskColumn column, ProjectTask task) => switch (column) {
+    TaskColumn.start => dateLabel(task.start),
+    TaskColumn.finish => dateLabel(task.finish),
+    TaskColumn.resource => task.resource.isEmpty ? '—' : task.resource,
+    TaskColumn.predecessor =>
+      column.value(task).isEmpty ? '—' : column.value(task),
+    _ => column.value(task),
+  };
+
   Widget _timelineHeader(double width) {
     final months = <(String, int)>[];
     for (var i = 0; i < weeks; i++) {
-      final date = widget.project.start.add(Duration(days: i * 7));
+      final date = _start.add(Duration(days: i * 7));
       final label = '${date.year} 年 ${date.month} 月';
       if (months.isNotEmpty && months.last.$1 == label) {
         final last = months.removeLast();
@@ -303,7 +384,7 @@ class _GanttViewState extends State<GanttView> {
             height: 23,
             child: Row(
               children: List.generate(weeks, (i) {
-                final date = widget.project.start.add(Duration(days: i * 7));
+                final date = _start.add(Duration(days: i * 7));
                 return Container(
                   width: weekWidth,
                   alignment: Alignment.center,
@@ -327,8 +408,7 @@ class _GanttViewState extends State<GanttView> {
   }
 
   Widget _chartRow(ProjectTask task, double width) {
-    final left =
-        task.start.difference(widget.project.start).inDays / 7 * weekWidth;
+    final left = task.start.difference(_start).inDays / 7 * weekWidth;
     final barWidth = math.max(
       8.0,
       (task.finish.difference(task.start).inDays +
@@ -342,6 +422,7 @@ class _GanttViewState extends State<GanttView> {
         ? palette.green
         : palette.primary;
     return Container(
+      key: ValueKey('gantt-chart-${task.id}'),
       width: width,
       height: rowHeight,
       decoration: BoxDecoration(
@@ -358,16 +439,22 @@ class _GanttViewState extends State<GanttView> {
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(
-            child: CustomPaint(painter: GridPainter(weekWidth, palette)),
+            child: CustomPaint(
+              painter: GridPainter(
+                weekWidth: weekWidth,
+                palette: palette,
+                horizontal: horizontal,
+                repaint: _scrollRepaint,
+                chartOrigin: tableWidth,
+              ),
+            ),
           ),
           if (widget.baseline &&
               !task.milestone &&
               (widget.project.isDemo || task.hasBaseline))
             Positioned(
               left: task.hasBaseline
-                  ? task.baselineStart!
-                            .difference(widget.project.start)
-                            .inDays /
+                  ? task.baselineStart!.difference(_start).inDays /
                         7 *
                         weekWidth
                   : left,
@@ -459,109 +546,107 @@ class _GanttViewState extends State<GanttView> {
 }
 
 class GridPainter extends CustomPainter {
-  GridPainter(this.weekWidth, this.palette);
-  final double weekWidth;
+  GridPainter({
+    required this.weekWidth,
+    required this.palette,
+    required this.horizontal,
+    required Listenable repaint,
+    required this.chartOrigin,
+  }) : super(repaint: repaint);
+
+  final double weekWidth, chartOrigin;
   final LensPalette palette;
+  final ScrollController horizontal;
+
   @override
   void paint(Canvas canvas, Size size) {
+    if (!horizontal.hasClients || !horizontal.position.hasContentDimensions) {
+      return;
+    }
+    final offset = horizontal.offset;
+    final viewportWidth = horizontal.position.viewportDimension;
+    final left = math.max(0.0, offset - chartOrigin);
+    final right = math.min(size.width, offset + viewportWidth - chartOrigin);
+    if (right <= left || weekWidth <= 0) return;
     final line = Paint()
       ..color = palette.rowBorder
       ..strokeWidth = 1;
-    for (double x = 0; x < size.width; x += weekWidth) {
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(left, 0, right, size.height));
+    for (
+      var x = (left / weekWidth).floor() * weekWidth;
+      x <= right;
+      x += weekWidth
+    ) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), line);
     }
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(GridPainter oldDelegate) =>
-      weekWidth != oldDelegate.weekWidth || palette != oldDelegate.palette;
+      weekWidth != oldDelegate.weekWidth ||
+      chartOrigin != oldDelegate.chartOrigin ||
+      palette.brightness != oldDelegate.palette.brightness ||
+      horizontal != oldDelegate.horizontal;
 }
 
 class DependencyPainter extends CustomPainter {
   DependencyPainter({
-    required this.tasks,
-    required this.start,
-    required this.weekWidth,
+    required this.index,
+    required this.vertical,
+    required this.horizontal,
+    required Listenable repaint,
+    required this.chartOrigin,
+    required this.chartWidth,
     required this.highlight,
     required this.palette,
-    this.demo = false,
-  });
-  final List<ProjectTask> tasks;
-  final DateTime start;
-  final double weekWidth;
+  }) : super(repaint: repaint);
+
+  final GanttDependencyIndex index;
+  final ScrollController vertical, horizontal;
+  final double chartOrigin, chartWidth;
   final LensPalette palette;
-  final bool highlight, demo;
+  final bool highlight;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final index = {for (var i = 0; i < tasks.length; i++) tasks[i].id: i};
-    for (var i = 0; i < tasks.length; i++) {
-      final task = tasks[i];
-      if (task.summary) continue;
-      for (final link in task.links) {
-        final prev = index[link.id];
-        if (prev == null || tasks[prev].summary) continue;
-        final source = tasks[prev];
-        final fromStart =
-            link.type == 'START_START' || link.type == 'START_FINISH';
-        final toFinish =
-            link.type == 'FINISH_FINISH' || link.type == 'START_FINISH';
-        final x1 =
-            (fromStart
-                ? source.start.difference(start).inDays
-                : source.finish.difference(start).inDays +
-                      (source.milestone
-                          ? 0
-                          : demo
-                          ? 3
-                          : 1)) /
-            7 *
-            weekWidth;
-        final x2 =
-            (toFinish
-                ? task.finish.difference(start).inDays +
-                      (task.milestone
-                          ? 0
-                          : demo
-                          ? 3
-                          : 1)
-                : task.start.difference(start).inDays) /
-            7 *
-            weekWidth;
-        final y1 = prev * 34.0 + 17, y2 = i * 34.0 + 17;
-        final paint = Paint()
-          ..color = task.critical && highlight
-              ? palette.red.withValues(alpha: palette.isDark ? .75 : .5)
-              : palette.isDark
-              ? palette.muted
-              : const Color(0xFFADB5CA)
-          ..strokeWidth = .9
-          ..style = PaintingStyle.stroke;
-        final path = Path()..moveTo(x1, y1);
-        if (x2 > x1 + 10) {
-          path
-            ..lineTo(x1 + 6, y1)
-            ..lineTo(x1 + 6, y2)
-            ..lineTo(x2 - 2, y2);
-        } else {
-          path
-            ..lineTo(x1 + 5, y1)
-            ..lineTo(x1 + 5, y1 + 15)
-            ..lineTo(math.max(2, x2 - 7), y1 + 15)
-            ..lineTo(math.max(2, x2 - 7), y2)
-            ..lineTo(x2 - 2, y2);
-        }
-        canvas.drawPath(path, paint);
-        canvas.drawPath(
-          Path()
-            ..moveTo(x2 - 5, y2 - 3)
-            ..lineTo(x2 - 2, y2)
-            ..lineTo(x2 - 5, y2 + 3),
-          paint,
-        );
-      }
+    final dx = chartOrigin - (horizontal.hasClients ? horizontal.offset : 0);
+    final dy = vertical.hasClients ? vertical.offset : 0.0;
+    final clip = Rect.fromLTRB(
+      math.max(0, dx),
+      0,
+      math.min(size.width, dx + chartWidth),
+      size.height,
+    );
+    if (clip.isEmpty) return;
+    final chartViewport = clip.shift(Offset(-dx, dy));
+    final normal = Paint()
+      ..color = palette.isDark ? palette.muted : const Color(0xFFADB5CA)
+      ..strokeWidth = .9
+      ..style = PaintingStyle.stroke;
+    final critical = Paint()
+      ..color = palette.red.withValues(alpha: palette.isDark ? .75 : .5)
+      ..strokeWidth = .9
+      ..style = PaintingStyle.stroke;
+    canvas.save();
+    canvas.clipRect(clip);
+    canvas.translate(dx, -dy);
+    for (final edge in index.query(chartViewport)) {
+      final paint = edge.critical && highlight ? critical : normal;
+      canvas.drawPath(edge.path, paint);
+      canvas.drawPath(edge.arrowPath, paint);
     }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(DependencyPainter oldDelegate) => true;
+  bool shouldRepaint(DependencyPainter oldDelegate) =>
+      index != oldDelegate.index ||
+      chartOrigin != oldDelegate.chartOrigin ||
+      chartWidth != oldDelegate.chartWidth ||
+      highlight != oldDelegate.highlight ||
+      palette.brightness != oldDelegate.palette.brightness ||
+      vertical != oldDelegate.vertical ||
+      horizontal != oldDelegate.horizontal;
 }
