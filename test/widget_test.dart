@@ -10,6 +10,8 @@ import 'package:project_viewer/screens/welcome_screen.dart';
 import 'package:project_viewer/services/recent_documents.dart';
 import 'package:project_viewer/widgets/design_system.dart';
 
+import 'support/app_updates.dart';
+
 void main() {
   Future<void> desktop(
     WidgetTester tester, {
@@ -25,7 +27,9 @@ void main() {
     tester,
   ) async {
     await desktop(tester);
-    await tester.pumpWidget(const ProjectViewerApp());
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
     await tester.pumpAndSettle();
     expect(find.text('打开 .mpp，即刻读懂项目全貌'), findsOneWidget);
     expect(find.text('打开文件'), findsNothing);
@@ -172,7 +176,9 @@ void main() {
 
   testWidgets('small screens scroll without layout overflow', (tester) async {
     await desktop(tester, size: const Size(390, 844));
-    await tester.pumpWidget(const ProjectViewerApp());
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('查看示例项目'));

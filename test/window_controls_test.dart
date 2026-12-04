@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:project_viewer/main.dart';
 import 'package:project_viewer/widgets/window_controls.dart';
 
+import 'support/app_updates.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('projectviewer/window');
@@ -67,7 +69,9 @@ void main() {
   });
 
   for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
-    testWidgets('$platform corners resize only on primary pointer down', (tester) async {
+    testWidgets('$platform corners resize only on primary pointer down', (
+      tester,
+    ) async {
       final calls = <MethodCall>[];
       final messenger = tester.binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -79,21 +83,32 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
         messenger.setMockMethodCallHandler(channel, null);
       });
-      await tester.pumpWidget(const MaterialApp(
-        home: WindowFrame(child: ColoredBox(color: Colors.white)),
-      ));
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WindowFrame(child: ColoredBox(color: Colors.white)),
+        ),
+      );
       await tester.pumpAndSettle();
 
-      for (final corner in ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']) {
+      for (final corner in [
+        'topLeft',
+        'topRight',
+        'bottomLeft',
+        'bottomRight',
+      ]) {
         final handle = find.byKey(ValueKey('window-resize-$corner'));
-        final region = tester.widget<MouseRegion>(find.ancestor(
-          of: handle, matching: find.byType(MouseRegion),
-        ).first);
-        expect(region.cursor,
-            corner == 'topLeft' || corner == 'bottomRight'
-                ? SystemMouseCursors.resizeUpLeftDownRight
-                : SystemMouseCursors.resizeUpRightDownLeft);
-        final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        final region = tester.widget<MouseRegion>(
+          find.ancestor(of: handle, matching: find.byType(MouseRegion)).first,
+        );
+        expect(
+          region.cursor,
+          corner == 'topLeft' || corner == 'bottomRight'
+              ? SystemMouseCursors.resizeUpLeftDownRight
+              : SystemMouseCursors.resizeUpRightDownLeft,
+        );
+        final pointer = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
         await pointer.down(tester.getCenter(handle));
         await tester.pump();
         expect(calls.last.method, 'startResize');
@@ -102,15 +117,23 @@ void main() {
         await pointer.removePointer();
       }
 
-      final resizeCount = calls.where((call) => call.method == 'startResize').length;
+      final resizeCount = calls
+          .where((call) => call.method == 'startResize')
+          .length;
       final secondary = await tester.createGesture(
-        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
       );
-      await secondary.down(tester.getCenter(
-        find.byKey(const ValueKey('window-resize-bottomRight')),
-      ));
+      await secondary.down(
+        tester.getCenter(
+          find.byKey(const ValueKey('window-resize-bottomRight')),
+        ),
+      );
       await tester.pump();
-      expect(calls.where((call) => call.method == 'startResize').length, resizeCount);
+      expect(
+        calls.where((call) => call.method == 'startResize').length,
+        resizeCount,
+      );
       await secondary.up();
       await secondary.removePointer();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -144,7 +167,9 @@ void main() {
       );
     });
 
-    await tester.pumpWidget(const ProjectViewerApp());
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(WindowControls), findsOneWidget);

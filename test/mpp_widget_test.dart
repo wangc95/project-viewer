@@ -8,6 +8,8 @@ import 'package:project_viewer/main.dart';
 import 'package:project_viewer/services/project_importer.dart';
 import 'package:project_viewer/widgets/design_system.dart';
 
+import 'support/app_updates.dart';
+
 void main() {
   testWidgets('welcome file import opens the actual MPP workspace', (
     tester,
@@ -16,7 +18,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const ProjectViewerApp());
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
     await tester.pumpAndSettle();
     final welcome = tester.widget<WelcomeScreen>(find.byType(WelcomeScreen));
     await tester.runAsync(

@@ -4,6 +4,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/design_system.dart';
+import '../services/app_updates.dart';
 import '../services/project_importer.dart';
 import '../services/recent_documents.dart';
 import '../widgets/theme_toggle_button.dart';
@@ -22,6 +23,10 @@ class WelcomeScreen extends StatefulWidget {
     this.showWindowControls = false,
     this.themeMode = ThemeMode.system,
     this.onCycleTheme,
+    this.version,
+    this.updateController,
+    this.onCheckForUpdates,
+    this.onInstallUpdate,
   });
   final VoidCallback onOpenDemo, onPick;
   final Future<void> Function(Uint8List, String) onDrop;
@@ -32,6 +37,9 @@ class WelcomeScreen extends StatefulWidget {
   final bool showWindowControls;
   final ThemeMode themeMode;
   final VoidCallback? onCycleTheme;
+  final String? version;
+  final UpdateController? updateController;
+  final VoidCallback? onCheckForUpdates, onInstallUpdate;
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
@@ -48,8 +56,27 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     super.dispose();
   }
 
+  String get _versionLabel {
+    final version = (widget.updateController?.version ?? widget.version ?? '')
+        .trim();
+    if (version.isEmpty) {
+      final stage = widget.updateController?.stage;
+      return stage == UpdateStage.error || stage == UpdateStage.unsupported
+          ? '版本未知'
+          : '版本读取中…';
+    }
+    return version.startsWith('v') ? version : 'v$version';
+  }
+
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    final updates = widget.updateController;
+    return updates == null
+        ? _page()
+        : AnimatedBuilder(animation: updates, builder: (_, _) => _page());
+  }
+
+  Widget _page() => Column(
     children: [
       _topBar(),
       Expanded(
@@ -76,22 +103,94 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           ),
         ),
       ),
-      Container(
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(top: BorderSide(color: colors.border)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            Text('v0.0.3', style: TextStyle(fontSize: 11, color: colors.muted)),
-          ],
-        ),
-      ),
+      _footer(),
     ],
   );
+
+  Widget _footer() {
+    final updates = widget.updateController;
+    final stage = updates?.stage ?? UpdateStage.idle;
+    final release = updates?.release;
+    final progress = updates?.progress;
+    final label = switch (stage) {
+      UpdateStage.checking => '检查中…',
+      UpdateStage.available => '下载更新',
+      UpdateStage.downloading =>
+        progress == null
+            ? '下载中…'
+            : '下载中 ${(progress.clamp(0, 1) * 100).round()}%',
+      UpdateStage.installing => '安装中…',
+      UpdateStage.error => '重试',
+      UpdateStage.unsupported => '暂不支持更新',
+      UpdateStage.idle => '检查更新',
+    };
+    final canInstall =
+        release != null &&
+        (stage == UpdateStage.available || stage == UpdateStage.error);
+    return Container(
+      constraints: const BoxConstraints(minHeight: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.border)),
+      ),
+      alignment: Alignment.centerRight,
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          Text(
+            _versionLabel,
+            key: const ValueKey('app-version'),
+            style: TextStyle(fontSize: 11, color: colors.muted),
+          ),
+          if (release != null)
+            Text(
+              '新版本 v${release.version.replaceFirst(RegExp(r"^[vV]"), "")}',
+              style: TextStyle(fontSize: 11, color: colors.primary),
+            ),
+          if (stage == UpdateStage.error ||
+              (updates?.message?.isNotEmpty ?? false))
+            Tooltip(
+              message: updates?.message ?? '更新失败，请重试。',
+              child: Text(
+                stage == UpdateStage.error ? '更新失败' : '更新提示',
+                style: TextStyle(fontSize: 11, color: colors.muted),
+              ),
+            ),
+          if (updates?.busy ?? false)
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: stage == UpdateStage.downloading
+                    ? progress?.clamp(0, 1)
+                    : null,
+              ),
+            ),
+          if (updates != null)
+            LensButton(
+              label,
+              key: const ValueKey('app-update-action'),
+              quiet: true,
+              color: colors.primary,
+              height: 28,
+              onPressed:
+                  updates.busy ||
+                      !updates.supported ||
+                      (updates.version.isEmpty && stage == UpdateStage.idle)
+                  ? null
+                  : canInstall
+                  ? widget.onInstallUpdate
+                  : widget.onCheckForUpdates,
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _topBar() => LayoutBuilder(
     builder: (context, constraints) {
@@ -121,7 +220,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               onPressed: () => showInformation(
                 context,
                 '关于 ProjectViewer',
-                'ProjectViewer v0.0.3\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
+                'ProjectViewer $_versionLabel\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
               ),
             ),
           ),

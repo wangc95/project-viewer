@@ -14,6 +14,13 @@ dependencies:
   file_picker: ^13.4.1
   xml: ^7.1.0
   shared_preferences: ^2.5.6
+  archive: ^3.6.1
+  crypto: ^3.0.8
+  http: ^1.6.0
+  package_info_plus: ^10.2.2
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  pub_semver: ^2.2.0
 
 dev_dependencies:
   flutter_test:

@@ -33,6 +33,10 @@ flutter run -d linux
 
 手动构建 Windows 安装包需要 Windows x64、Flutter 3.50.1、JDK 21、Maven、Python 3 和 Inno Setup 6：先运行 `scripts/build-mpp-parser.ps1`，再执行 `flutter build windows --release` 与 `scripts/package-windows.ps1`。
 
+桌面版启动后会在后台检查本仓库的最新正式 Release，也可点击欢迎页底部版本号旁的「检查更新」。发现更高版本时按钮变为「下载更新」；点击后下载当前平台与安装方式对应的包，验证 Release 中的 SHA-256 校验值，再安装并重启。系统安装版需要确认管理员授权，便携版需要对应用目录及其父目录有写权限。更新失败可重试，便携版目录替换失败会恢复备份。浏览器版不提供自动安装。
+
+发布更新时需提高 `pubspec.yaml` 的语义版本（仅修改 `+build` 不触发更新），保留上述包名、Windows AppId 和校验文件。首次使用更新功能需手动安装包含该功能的版本；更早的版本无法自行获得更新按钮。
+
 ## Linux 桌面软件
 
 发布 tag 后，GitHub Actions 会在 Ubuntu 24.04 x86_64 上构建 Linux 原生桌面包；安装运行不需要 Flutter SDK 或单独安装 Java：

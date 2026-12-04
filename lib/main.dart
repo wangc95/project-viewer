@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'models/project.dart';
+import 'services/app_updates.dart';
 import 'services/desktop_files.dart';
 import 'services/project_importer.dart';
 import 'services/recent_documents.dart';
@@ -20,8 +21,13 @@ void main(List<String> arguments) =>
     runApp(ProjectViewerApp(initialPaths: arguments));
 
 class ProjectViewerApp extends StatefulWidget {
-  const ProjectViewerApp({super.key, this.initialPaths = const []});
+  const ProjectViewerApp({
+    super.key,
+    this.initialPaths = const [],
+    this.updateController,
+  });
   final List<String> initialPaths;
+  final UpdateController? updateController;
   @override
   State<ProjectViewerApp> createState() => _ProjectViewerAppState();
 }
@@ -52,6 +58,7 @@ class _ProjectViewerAppState extends State<ProjectViewerApp> {
     builder: (context, child) => WindowFrame(child: child!),
     home: ProjectHome(
       initialPaths: widget.initialPaths,
+      updateController: widget.updateController,
       themeMode: themeMode,
       onCycleTheme: cycleTheme,
     ),
@@ -64,10 +71,12 @@ class ProjectHome extends StatefulWidget {
     this.initialPaths = const [],
     this.themeMode = ThemeMode.system,
     this.onCycleTheme,
+    this.updateController,
   });
   final List<String> initialPaths;
   final ThemeMode themeMode;
   final VoidCallback? onCycleTheme;
+  final UpdateController? updateController;
   @override
   State<ProjectHome> createState() => _ProjectHomeState();
 }
@@ -80,14 +89,42 @@ class _ProjectHomeState extends State<ProjectHome> {
   late final _documentTheme = lensTheme();
   late final _darkDocumentTheme = lensTheme(brightness: Brightness.dark);
   Future<void> _pendingOpens = Future<void>.value();
+  late UpdateController _updates;
 
   @override
   void initState() {
     super.initState();
+    _updates = widget.updateController ?? UpdateController();
     // History and file I/O should not compete with the welcome page's first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_updates.initialize());
       unawaited(_afterFirstFrame());
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ProjectHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.updateController != widget.updateController) {
+      if (oldWidget.updateController == null) _updates.dispose();
+      _updates = widget.updateController ?? UpdateController();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_updates.initialize());
+      });
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_updates.busy || !_updates.supported) return;
+    final updates = _updates;
+    await updates.check();
+    if (!mounted || updates != _updates) return;
+    if (updates.stage == UpdateStage.idle) {
+      showInformation(context, '检查更新', '当前已是最新版本。');
+    } else if (updates.stage == UpdateStage.error) {
+      showInformation(context, '检查更新失败', updates.message ?? '暂时无法检查更新，请稍后重试。');
+    }
   }
 
   Future<void> _afterFirstFrame() async {
@@ -101,6 +138,7 @@ class _ProjectHomeState extends State<ProjectHome> {
 
   @override
   void dispose() {
+    if (widget.updateController == null) _updates.dispose();
     _desktopFiles.dispose();
     super.dispose();
   }
@@ -260,6 +298,9 @@ class _ProjectHomeState extends State<ProjectHome> {
     child: Scaffold(
       body: project == null
           ? WelcomeScreen(
+              updateController: _updates,
+              onCheckForUpdates: () => unawaited(_checkForUpdates()),
+              onInstallUpdate: () => unawaited(_updates.install()),
               busy: busy,
               showWindowControls: hasCustomWindowControls,
               themeMode: widget.themeMode,

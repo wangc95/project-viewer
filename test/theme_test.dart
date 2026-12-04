@@ -6,6 +6,8 @@ import 'package:project_viewer/screens/workspace_screen.dart';
 import 'package:project_viewer/widgets/design_system.dart';
 import 'package:project_viewer/widgets/theme_toggle_button.dart';
 
+import 'support/app_updates.dart';
+
 void main() {
   testWidgets('theme cycles across pages and follows system brightness', (
     tester,
@@ -17,7 +19,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
-    await tester.pumpWidget(const ProjectViewerApp());
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
     await tester.pumpAndSettle();
 
     void expectTheme(ThemeMode mode, Brightness brightness, IconData icon) {
