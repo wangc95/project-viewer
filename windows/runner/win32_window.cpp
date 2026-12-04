@@ -3,6 +3,9 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "resource.h"
 
 namespace {
@@ -25,6 +28,39 @@ constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
+
+constexpr const wchar_t kWindowSettingsRegKey[] = L"Software\\ProjectViewer";
+constexpr const wchar_t kWindowWidthRegValue[] = L"AppWindowWidth";
+constexpr const wchar_t kWindowHeightRegValue[] = L"AppWindowHeight";
+constexpr int kMinWindowWidth = 640;
+constexpr int kMinWindowHeight = 480;
+constexpr DWORD kMaxSavedWindowDimension = 32768;
+
+bool ReadWindowSize(DWORD* width, DWORD* height) {
+  DWORD width_bytes = sizeof(*width);
+  DWORD height_bytes = sizeof(*height);
+  return RegGetValueW(HKEY_CURRENT_USER, kWindowSettingsRegKey,
+                      kWindowWidthRegValue, RRF_RT_REG_DWORD, nullptr, width,
+                      &width_bytes) == ERROR_SUCCESS &&
+         RegGetValueW(HKEY_CURRENT_USER, kWindowSettingsRegKey,
+                      kWindowHeightRegValue, RRF_RT_REG_DWORD, nullptr, height,
+                      &height_bytes) == ERROR_SUCCESS &&
+         *width > 0 && *height > 0 &&
+         *width <= kMaxSavedWindowDimension &&
+         *height <= kMaxSavedWindowDimension;
+}
+
+RECT GetMonitorWorkArea(HMONITOR monitor) {
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info)) {
+    return info.rcWork;
+  }
+  RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN),
+                 GetSystemMetrics(SM_CYSCREEN)};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
+  return work_area;
+}
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -131,13 +167,42 @@ bool Win32Window::Create(const std::wstring& title,
   const POINT target_point = {static_cast<LONG>(origin.x),
                               static_cast<LONG>(origin.y)};
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
+  window_dpi_ = FlutterDesktopGetDpiForMonitor(monitor);
+  if (window_dpi_ == 0) {
+    window_dpi_ = 96;
+  }
+  const double scale_factor = window_dpi_ / 96.0;
+  const RECT work_area = GetMonitorWorkArea(monitor);
+  const int max_width = work_area.right - work_area.left;
+  const int max_height = work_area.bottom - work_area.top;
+  DWORD width = size.width;
+  DWORD height = size.height;
+  DWORD saved_width = 0;
+  DWORD saved_height = 0;
+  if (ReadWindowSize(&saved_width, &saved_height)) {
+    width = saved_width;
+    height = saved_height;
+  }
+  const int physical_width = std::clamp(
+      Scale(static_cast<int>(width), scale_factor),
+      std::min(Scale(kMinWindowWidth, scale_factor), max_width), max_width);
+  const int physical_height = std::clamp(
+      Scale(static_cast<int>(height), scale_factor),
+      std::min(Scale(kMinWindowHeight, scale_factor), max_height), max_height);
+  const int x = std::clamp(Scale(origin.x, scale_factor),
+                           static_cast<int>(work_area.left),
+                           static_cast<int>(work_area.right) - physical_width);
+  const int y = std::clamp(Scale(origin.y, scale_factor),
+                           static_cast<int>(work_area.top),
+                           static_cast<int>(work_area.bottom) - physical_height);
 
+  // Creation sends WM_SIZE synchronously. Only cache sizes after it succeeds.
+  window_initialized_ = false;
+  dpi_change_in_progress_ = false;
+  normal_window_size_ = Size(0, 0);
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW & ~WS_CAPTION,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      x, y, physical_width, physical_height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -146,7 +211,21 @@ bool Win32Window::Create(const std::wstring& title,
 
   UpdateTheme(window);
 
-  return OnCreate();
+  // Windows 11 rounds the native frame and restores square corners when maximized.
+  // Older Windows versions ignore this unsupported DWM attribute.
+  constexpr DWORD kWindowCornerPreference = 33;
+  const DWORD round_corners = 2;
+  DwmSetWindowAttribute(window, kWindowCornerPreference, &round_corners,
+                        sizeof(round_corners));
+
+  // The native handle is now initialized; cache before OnCreate can show it.
+  window_initialized_ = true;
+  CacheNormalWindowSize();
+  if (!OnCreate()) {
+    window_initialized_ = false;
+    return false;
+  }
+  return true;
 }
 
 bool Win32Window::Show() {
@@ -179,7 +258,13 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_CLOSE:
+      CacheNormalWindowSize();
+      SaveNormalWindowSize();
+      break;
+
     case WM_DESTROY:
+      window_initialized_ = false;
       window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {
@@ -187,7 +272,32 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    case WM_GETMINMAXINFO: {
+      // Preserve the default monitor-relative maximized position and size.
+      DefWindowProc(hwnd, message, wparam, lparam);
+      auto bounds = reinterpret_cast<MINMAXINFO*>(lparam);
+      const RECT work_area = GetMonitorWorkArea(
+          MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+      const LONG max_width = work_area.right - work_area.left;
+      const LONG max_height = work_area.bottom - work_area.top;
+      const double scale_factor = window_dpi_ / 96.0;
+      bounds->ptMinTrackSize.x = std::min(
+          static_cast<LONG>(Scale(kMinWindowWidth, scale_factor)), max_width);
+      bounds->ptMinTrackSize.y = std::min(
+          static_cast<LONG>(Scale(kMinWindowHeight, scale_factor)), max_height);
+      bounds->ptMaxTrackSize.x = max_width;
+      bounds->ptMaxTrackSize.y = max_height;
+      return 0;
+    }
+
     case WM_DPICHANGED: {
+      // SetWindowPos sends nested WM_SIZE with a transitional DPI/rectangle.
+      const bool was_dpi_change_in_progress = dpi_change_in_progress_;
+      dpi_change_in_progress_ = true;
+      window_dpi_ = HIWORD(wparam);
+      if (window_dpi_ == 0) {
+        window_dpi_ = 96;
+      }
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;
       LONG newHeight = newRectSize->bottom - newRectSize->top;
@@ -195,9 +305,14 @@ Win32Window::MessageHandler(HWND hwnd,
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
 
+      dpi_change_in_progress_ = was_dpi_change_in_progress;
+      CacheNormalWindowSize();
       return 0;
     }
     case WM_SIZE: {
+      if (wparam == SIZE_RESTORED) {
+        CacheNormalWindowSize();
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.
@@ -218,10 +333,54 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  return DefWindowProc(hwnd, message, wparam, lparam);
+}
+
+void Win32Window::CacheNormalWindowSize() {
+  if (!window_initialized_ || dpi_change_in_progress_ || !window_handle_ ||
+      IsIconic(window_handle_) || IsZoomed(window_handle_)) {
+    return;
+  }
+  RECT frame{};
+  if (!GetWindowRect(window_handle_, &frame) || frame.right <= frame.left ||
+      frame.bottom <= frame.top) {
+    return;
+  }
+  const auto width = std::lround(
+      (frame.right - frame.left) * 96.0 / window_dpi_);
+  const auto height = std::lround(
+      (frame.bottom - frame.top) * 96.0 / window_dpi_);
+  if (width > 0 && height > 0 &&
+      width <= static_cast<long>(kMaxSavedWindowDimension) &&
+      height <= static_cast<long>(kMaxSavedWindowDimension)) {
+    normal_window_size_ = Size(static_cast<unsigned int>(width),
+                               static_cast<unsigned int>(height));
+  }
+}
+
+void Win32Window::SaveNormalWindowSize() {
+  if (!window_initialized_ || normal_window_size_.width == 0 ||
+      normal_window_size_.height == 0) {
+    return;
+  }
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kWindowSettingsRegKey, 0, nullptr, 0,
+                       KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  const DWORD width = normal_window_size_.width;
+  const DWORD height = normal_window_size_.height;
+  RegSetValueExW(key, kWindowWidthRegValue, 0, REG_DWORD,
+                 reinterpret_cast<const BYTE*>(&width), sizeof(width));
+  RegSetValueExW(key, kWindowHeightRegValue, 0, REG_DWORD,
+                 reinterpret_cast<const BYTE*>(&height), sizeof(height));
+  RegCloseKey(key);
 }
 
 void Win32Window::Destroy() {
+  CacheNormalWindowSize();
+  SaveNormalWindowSize();
+  window_initialized_ = false;
   OnDestroy();
 
   if (window_handle_) {

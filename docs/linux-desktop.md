@@ -5,7 +5,8 @@
 - 发布工作流：Ubuntu 24.04 x86_64；本地原生构建及渲染验证环境为 Ubuntu 26.04.1 LTS。
 - Flutter：3.50.1；Dart：3.14.0。
 - 构建方式：`flutter build linux --release`，原生 GTK 3 桌面应用，不依赖浏览器或 Web 服务。
-- 默认窗口：1440 × 1018，标题 ProjectViewer，背景沿用界面设计的浅灰色。Linux 桌面版隐藏系统标题栏，不再额外绘制独立窗口标题栏；最小化、最大化 / 还原和关闭按钮直接放在欢迎页或工作区现有顶栏中，拖动与窗口操作由 GTK 原生接口处理。
+- 默认窗口：1200 × 760（逻辑像素），启动时优先恢复上次关闭前的普通窗口尺寸，并限制在当前屏幕工作区内；最小尺寸为 640 × 480（屏幕工作区更小时随之缩小）。标题 ProjectViewer，背景沿用界面设计的浅灰色。Linux 桌面版隐藏系统标题栏，不再额外绘制独立窗口标题栏；最小化、最大化 / 还原和关闭按钮直接放在欢迎页或工作区现有顶栏中，拖动与窗口操作由 GTK 原生接口处理。
+- 普通窗口四角采用 12 个逻辑像素的圆角，欢迎页和工作区共用；最大化或全屏时恢复直角，还原后重新应用圆角。X11 同步裁剪原生窗口形状与鼠标输入区域；Wayland 使用透明背景和 Flutter 外层裁剪，输入区域与圆角对齐。Windows 11 通过 DWM 请求系统原生圆角，旧版 Windows 保留系统默认外观。
 
 产物均位于仓库的 `dist/`（已加入 Git 忽略规则）：
 
@@ -36,10 +37,13 @@
 ```bash
 ./scripts/smoke-linux.sh
 ./scripts/smoke-linux.sh dist/ProjectViewer-0.0.3-linux-x64/projectviewer
+python3 scripts/test-window-geometry-linux.py dist/ProjectViewer-0.0.3-linux-x64/projectviewer
 cd dist && sha256sum -c SHA256SUMS
 ```
 
 启动测试在 Xvfb 虚拟显示器中运行原生桌面二进制，使用系统运行库，不依赖构建缓存的 `LD_LIBRARY_PATH`。只有 Flutter 实际绘制首帧后输出 `PROJECTVIEWER_FIRST_FRAME_RENDERED` 并正常退出，测试才通过。测试不会在用户桌面打开窗口，也不会修改文件。
+
+窗口尺寸回归测试另需 `xdotool`、libX11 和 `dbus-run-session`，使用独立的 XDG 配置和显示环境，验证调整尺寸、点击关闭、系统关闭请求、配置写入与重启恢复，以及异常配置和屏幕范围限制。实际使用时，正常关闭会将尺寸保存到 `$XDG_CONFIG_HOME/projectviewer/window.ini`（默认 `~/.config/projectviewer/window.ini`）；下次从工程目录或其他目录启动同一应用都会读取该配置。
 
 已检查：
 

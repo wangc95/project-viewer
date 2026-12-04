@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +14,97 @@ bool get hasCustomWindowControls =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.windows);
+
+/// Adds desktop resize handles and clips the Linux window surface.
+class WindowFrame extends StatefulWidget {
+  const WindowFrame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<WindowFrame> createState() => _WindowFrameState();
+}
+
+class _WindowFrameState extends State<WindowFrame> {
+  bool expanded = false;
+
+  final bool enabled = hasCustomWindowControls;
+  final bool clipCorners =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+
+  @override
+  void initState() {
+    super.initState();
+    if (enabled) {
+      _windowChannel.setMethodCallHandler((call) async {
+        if (call.method == 'expandedChanged' && mounted) {
+          setState(() => expanded = call.arguments == true);
+        }
+      });
+      unawaited(_refreshExpanded());
+    }
+  }
+
+  Future<void> _refreshExpanded() async {
+    try {
+      final value = await _windowChannel.invokeMethod<bool>('isExpanded');
+      if (mounted && value != null) setState(() => expanded = value);
+    } on PlatformException catch (_) {
+      // Keep the default corners if native window state is unavailable.
+    } on MissingPluginException catch (_) {
+      // Widget tests do not register a native window channel.
+    }
+  }
+
+  @override
+  void dispose() {
+    if (enabled) _windowChannel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return widget.child;
+    final content = Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (!expanded) ...[
+          _resizeCorner('topLeft', Alignment.topLeft, SystemMouseCursors.resizeUpLeftDownRight),
+          _resizeCorner('topRight', Alignment.topRight, SystemMouseCursors.resizeUpRightDownLeft),
+          _resizeCorner('bottomLeft', Alignment.bottomLeft, SystemMouseCursors.resizeUpRightDownLeft),
+          _resizeCorner('bottomRight', Alignment.bottomRight, SystemMouseCursors.resizeUpLeftDownRight),
+        ],
+      ],
+    );
+    return clipCorners
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(expanded ? 0 : 12),
+            child: content,
+          )
+        : content;
+  }
+
+  Widget _resizeCorner(String corner, Alignment alignment, MouseCursor cursor) =>
+      Align(
+        alignment: alignment,
+        child: MouseRegion(
+          cursor: cursor,
+          child: Listener(
+            key: ValueKey('window-resize-$corner'),
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              if (event.buttons == kPrimaryMouseButton) {
+                unawaited(_windowChannel
+                    .invokeMethod<void>('startResize', corner)
+                    .catchError((_) {}));
+              }
+            },
+            child: const SizedBox(width: 20, height: 20),
+          ),
+        ),
+      );
+}
 
 /// Makes an existing app header draggable without adding a second title bar.
 class WindowDragRegion extends StatelessWidget {

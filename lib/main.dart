@@ -49,6 +49,7 @@ class _ProjectViewerAppState extends State<ProjectViewerApp> {
     theme: _lightTheme,
     darkTheme: _darkTheme,
     themeMode: themeMode,
+    builder: (context, child) => WindowFrame(child: child!),
     home: ProjectHome(
       initialPaths: widget.initialPaths,
       themeMode: themeMode,

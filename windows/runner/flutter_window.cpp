@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -44,8 +45,37 @@ bool FlutterWindow::OnCreate() {
           const bool maximize = IsZoomed(hwnd) == FALSE;
           ShowWindow(hwnd, maximize ? SW_MAXIMIZE : SW_RESTORE);
           result->Success(flutter::EncodableValue(maximize));
-        } else if (method == "isMaximized") {
+        } else if (method == "isMaximized" || method == "isExpanded") {
           result->Success(flutter::EncodableValue(IsZoomed(hwnd) != FALSE));
+        } else if (method == "startResize") {
+          const auto* edge = call.arguments()
+              ? std::get_if<std::string>(call.arguments()) : nullptr;
+          WPARAM hit_test = 0;
+          if (edge != nullptr) {
+            if (*edge == "topLeft") {
+              hit_test = HTTOPLEFT;
+            } else if (*edge == "topRight") {
+              hit_test = HTTOPRIGHT;
+            } else if (*edge == "bottomLeft") {
+              hit_test = HTBOTTOMLEFT;
+            } else if (*edge == "bottomRight") {
+              hit_test = HTBOTTOMRIGHT;
+            }
+          }
+          if (hit_test == 0) {
+            result->Error("invalid_arguments", "Expected a window corner");
+            return;
+          }
+          POINT cursor{};
+          if (!IsZoomed(hwnd) && !IsIconic(hwnd) && GetCursorPos(&cursor)) {
+            // Complete the call before entering the modal native sizing loop.
+            result->Success(flutter::EncodableValue());
+            ReleaseCapture();
+            SendMessage(hwnd, WM_NCLBUTTONDOWN, hit_test,
+                        MAKELPARAM(cursor.x, cursor.y));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
         } else if (method == "startDrag") {
           POINT cursor{};
           GetCursorPos(&cursor);
@@ -91,14 +121,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
-    if (result) {
+    // These messages must reach the runner even when Flutter handles them, so
+    // size persistence, DPI handling, and native sizing constraints still run.
+    if (result && message != WM_SIZE && message != WM_DPICHANGED &&
+        message != WM_GETMINMAXINFO && message != WM_CLOSE &&
+        message != WM_DESTROY) {
       return *result;
     }
   }
 
   switch (message) {
+    case WM_SIZE:
+      if (window_channel_) {
+        window_channel_->InvokeMethod(
+            "expandedChanged",
+            std::make_unique<flutter::EncodableValue>(IsZoomed(hwnd) != FALSE));
+      }
+      break;
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 
