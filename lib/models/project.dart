@@ -30,6 +30,12 @@ class ProjectTask {
   final double? durationDays;
   final DateTime? baselineStart, baselineFinish;
   final List<TaskDependency> dependencies;
+  List<String> get resourceNames => resource
+      .split('、')
+      .map((name) => name.trim())
+      .where((name) => name.isNotEmpty)
+      .toSet()
+      .toList();
   bool get hasBaseline => baselineStart != null && baselineFinish != null;
   String get duration {
     if (milestone) return '0 天';

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project.dart';
 import '../widgets/design_system.dart';
 import '../widgets/task_name.dart';
+import '../widgets/resource_filter_header.dart';
 
 class TaskTableView extends StatefulWidget {
   const TaskTableView({
@@ -17,8 +18,14 @@ class TaskTableView extends StatefulWidget {
     this.dense = false,
     this.showResources = true,
     this.showNotes = true,
+    this.resourceOptions = const [],
+    this.resourceFilter,
+    this.onResourceFilterChanged,
   });
   final List<ProjectTask> tasks;
+  final List<String> resourceOptions;
+  final String? resourceFilter;
+  final ValueChanged<String?>? onResourceFilterChanged;
   final Set<int> collapsed;
   final ValueChanged<ProjectTask> onToggle, onSelect;
   final int? selectedId;
@@ -134,7 +141,14 @@ class _TaskTableViewState extends State<TaskTableView> {
         _cell('开始日期', 92, header: true),
         _cell('完成日期', 92, header: true),
         _cell('前置任务', 84, header: true),
-        if (widget.showResources) _cell('资源名称', 140, header: true),
+        if (widget.showResources)
+          ResourceFilterHeader(
+            label: '资源名称',
+            width: 140,
+            resources: widget.resourceOptions,
+            value: widget.resourceFilter,
+            onChanged: widget.onResourceFilterChanged,
+          ),
         _cell('完成百分比', 110, header: true),
         _cell(widget.showNotes ? '备注' : '', noteWidth, header: true),
       ],

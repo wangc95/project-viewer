@@ -43,6 +43,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   final collapsed = <int>{};
   final searchController = TextEditingController();
   String query = '';
+  String? resourceFilter;
+  late final resourceOptions =
+      (widget.project.tasks
+          .expand((task) => task.resourceNames)
+          .toSet()
+          .toList()
+        ..sort());
   bool grouped = true, ascending = true, dense = false;
   bool critical = true, baseline = false, milestones = true;
   bool showResources = true, showNotes = true;
@@ -64,6 +71,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   };
   bool matches(ProjectTask task) {
     if (!milestones && task.milestone) return false;
+    if (resourceFilter != null) {
+      final resources = task.resourceNames;
+      if (resourceFilter!.isEmpty
+          ? resources.isNotEmpty
+          : !resources.contains(resourceFilter)) {
+        return false;
+      }
+    }
     if (!'${task.name} ${task.resource} ${task.id}'.toLowerCase().contains(
       query.trim().toLowerCase(),
     )) {
@@ -91,7 +106,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       if (collapsedLevel != null &&
           grouped &&
           query.isEmpty &&
-          filter == TaskFilter.all) {
+          filter == TaskFilter.all &&
+          resourceFilter == null) {
         continue;
       }
       if (task.summary) {
@@ -154,6 +170,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     baseline: baseline,
                     zoom: zoom,
                     showResources: showResources,
+                    resourceOptions: resourceOptions,
+                    resourceFilter: resourceFilter,
+                    onResourceFilterChanged: (value) =>
+                        setState(() => resourceFilter = value),
                   )
                 : TaskTableView(
                     tasks: tasks,
@@ -163,6 +183,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     selectedId: selected?.id,
                     dense: dense,
                     showResources: showResources,
+                    resourceOptions: resourceOptions,
+                    resourceFilter: resourceFilter,
+                    onResourceFilterChanged: (value) =>
+                        setState(() => resourceFilter = value),
                     showNotes: showNotes,
                   ),
           ),
@@ -490,7 +514,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             }),
           ),
         ),
-        if (query.isNotEmpty || filter != TaskFilter.all) ...[
+        if (query.isNotEmpty ||
+            filter != TaskFilter.all ||
+            resourceFilter != null) ...[
           const SizedBox(width: 8),
           LensButton(
             '清除筛选',
@@ -500,6 +526,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             onPressed: () => setState(() {
               query = '';
               filter = TaskFilter.all;
+              resourceFilter = null;
               milestones = true;
               searchController.clear();
             }),

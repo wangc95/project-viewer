@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project.dart';
 import '../widgets/design_system.dart';
 import '../widgets/task_name.dart';
+import '../widgets/resource_filter_header.dart';
 
 class GanttView extends StatefulWidget {
   const GanttView({
@@ -19,9 +20,15 @@ class GanttView extends StatefulWidget {
     required this.zoom,
     required this.selectedId,
     required this.showResources,
+    this.resourceOptions = const [],
+    this.resourceFilter,
+    this.onResourceFilterChanged,
   });
   final Project project;
   final List<ProjectTask> tasks;
+  final List<String> resourceOptions;
+  final String? resourceFilter;
+  final ValueChanged<String?>? onResourceFilterChanged;
   final Set<int> collapsed;
   final ValueChanged<ProjectTask> onSelect, onToggle;
   final bool critical, baseline, showResources;
@@ -52,11 +59,6 @@ class _GanttViewState extends State<GanttView> {
   );
   @override
   Widget build(BuildContext context) {
-    if (widget.tasks.isEmpty) {
-      return Center(
-        child: Text('没有符合筛选条件的任务', style: TextStyle(color: palette.muted)),
-      );
-    }
     return Container(
       color: palette.surface,
       child: LayoutBuilder(
@@ -84,50 +86,57 @@ class _GanttViewState extends State<GanttView> {
                       ),
                     ),
                     Expanded(
-                      child: Scrollbar(
-                        controller: vertical,
-                        thumbVisibility: true,
-                        child: SingleChildScrollView(
-                          controller: vertical,
-                          child: Stack(
-                            children: [
-                              Column(
-                                children: widget.tasks
-                                    .map(
-                                      (task) => SizedBox(
-                                        height: rowHeight,
-                                        child: Row(
-                                          children: [
-                                            _taskRow(task),
-                                            _chartRow(task, chartWidth),
-                                          ],
+                      child: widget.tasks.isEmpty
+                          ? Center(
+                              child: Text(
+                                '没有符合筛选条件的任务',
+                                style: TextStyle(color: palette.muted),
+                              ),
+                            )
+                          : Scrollbar(
+                              controller: vertical,
+                              thumbVisibility: true,
+                              child: SingleChildScrollView(
+                                controller: vertical,
+                                child: Stack(
+                                  children: [
+                                    Column(
+                                      children: widget.tasks
+                                          .map(
+                                            (task) => SizedBox(
+                                              height: rowHeight,
+                                              child: Row(
+                                                children: [
+                                                  _taskRow(task),
+                                                  _chartRow(task, chartWidth),
+                                                ],
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                    ),
+                                    Positioned(
+                                      left: tableWidth,
+                                      top: 0,
+                                      width: chartWidth,
+                                      height: widget.tasks.length * rowHeight,
+                                      child: IgnorePointer(
+                                        child: CustomPaint(
+                                          painter: DependencyPainter(
+                                            tasks: widget.tasks,
+                                            start: widget.project.start,
+                                            weekWidth: weekWidth,
+                                            highlight: widget.critical,
+                                            demo: widget.project.isDemo,
+                                            palette: palette,
+                                          ),
                                         ),
                                       ),
-                                    )
-                                    .toList(),
-                              ),
-                              Positioned(
-                                left: tableWidth,
-                                top: 0,
-                                width: chartWidth,
-                                height: widget.tasks.length * rowHeight,
-                                child: IgnorePointer(
-                                  child: CustomPaint(
-                                    painter: DependencyPainter(
-                                      tasks: widget.tasks,
-                                      start: widget.project.start,
-                                      weekWidth: weekWidth,
-                                      highlight: widget.critical,
-                                      demo: widget.project.isDemo,
-                                      palette: palette,
                                     ),
-                                  ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
+                            ),
                     ),
                   ],
                 ),
@@ -180,7 +189,14 @@ class _GanttViewState extends State<GanttView> {
         _cell('开始', 82, header: true),
         _cell('完成', 82, header: true),
         _cell('前置', 56, header: true),
-        if (widget.showResources) _cell('资源', 104, header: true),
+        if (widget.showResources)
+          ResourceFilterHeader(
+            label: '资源',
+            width: 104,
+            resources: widget.resourceOptions,
+            value: widget.resourceFilter,
+            onChanged: widget.onResourceFilterChanged,
+          ),
       ],
     ),
   );
