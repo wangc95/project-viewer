@@ -11,9 +11,9 @@
 
 | 产物 | 用途 |
 | --- | --- |
-| `ProjectViewer-0.0.2-linux-x64/projectviewer` | 直接启动程序 |
-| `ProjectViewer-0.0.2-linux-x64.tar.gz` | 完整的可搬移便携目录 |
-| `projectviewer_0.0.2_amd64.deb` | Ubuntu / Debian 格式安装包 |
+| `ProjectViewer-0.0.3-linux-x64/projectviewer` | 直接启动程序 |
+| `ProjectViewer-0.0.3-linux-x64.tar.gz` | 完整的可搬移便携目录 |
+| `projectviewer_0.0.3_amd64.deb` | Ubuntu / Debian 格式安装包 |
 | `SHA256SUMS` | SHA-256 文件校验 |
 | `build-info.json` | 构建系统、版本与运行库依赖 |
 
@@ -35,7 +35,7 @@
 
 ```bash
 ./scripts/smoke-linux.sh
-./scripts/smoke-linux.sh dist/ProjectViewer-0.0.2-linux-x64/projectviewer
+./scripts/smoke-linux.sh dist/ProjectViewer-0.0.3-linux-x64/projectviewer
 cd dist && sha256sum -c SHA256SUMS
 ```
 
@@ -73,9 +73,9 @@ Linux 使用 GtkApplication 的文件打开协议。首次从文件管理器打�
 文件关联和真实导入验证（独立 XDG 数据目录、独立 D-Bus 会话和 Xvfb，不写入用户最近记录）：
 
 ```bash
-python3 scripts/test-linux-packaging.py --deb dist/projectviewer_0.0.2_amd64.deb
-python3 scripts/smoke-file-open-linux.py dist/ProjectViewer-0.0.2-linux-x64/projectviewer
-python3 scripts/benchmark-startup-linux.py dist/ProjectViewer-0.0.2-linux-x64/projectviewer --runs 9
+python3 scripts/test-linux-packaging.py --deb dist/projectviewer_0.0.3_amd64.deb
+python3 scripts/smoke-file-open-linux.py dist/ProjectViewer-0.0.3-linux-x64/projectviewer
+python3 scripts/benchmark-startup-linux.py dist/ProjectViewer-0.0.3-linux-x64/projectviewer --runs 9
 ```
 
 验证覆盖 MPP / 大写 MPP / MPT 的 MIME 识别、GIO 应用列表、deb 缓存更新脚本、中文及空格文件名、XML 启动导入、运行中 MPP URI 导入，以及通过桌面入口再次打开文件。发布工作流会执行文件关联和导入测试。
@@ -85,5 +85,5 @@ python3 scripts/benchmark-startup-linux.py dist/ProjectViewer-0.0.2-linux-x64/pr
 若重装相同版本号的本地 deb，请先关闭旧应用，再执行（按实际路径替换）：
 
 ```bash
-sudo apt install --reinstall ./dist/projectviewer_0.0.2_amd64.deb
+sudo apt install --reinstall ./dist/projectviewer_0.0.3_amd64.deb
 ```

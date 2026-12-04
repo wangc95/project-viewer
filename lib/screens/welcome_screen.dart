@@ -86,7 +86,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Text('v0.0.2', style: TextStyle(fontSize: 11, color: colors.muted)),
+            Text('v0.0.3', style: TextStyle(fontSize: 11, color: colors.muted)),
           ],
         ),
       ),
@@ -121,7 +121,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               onPressed: () => showInformation(
                 context,
                 '关于 ProjectViewer',
-                'ProjectViewer v0.0.2\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
+                'ProjectViewer v0.0.3\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
               ),
             ),
           ),
