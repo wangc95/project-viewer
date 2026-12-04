@@ -47,60 +47,52 @@ class _TaskTableViewState extends State<TaskTableView> {
   LensPalette get palette => LensColors.of(context);
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final width = math.max(1100.0, constraints.maxWidth);
-        final noteWidth = width - 922 + (widget.showResources ? 0 : 140);
-        return Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: palette.surface,
-            border: Border.all(color: palette.border),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Scrollbar(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = math.max(1100.0, constraints.maxWidth);
+      final noteWidth = width - 922 + (widget.showResources ? 0 : 140);
+      return Container(
+        color: palette.surface,
+        child: Scrollbar(
+          controller: horizontal,
+          thumbVisibility: true,
+          notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
+          child: SingleChildScrollView(
             controller: horizontal,
-            thumbVisibility: true,
-            notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
-            child: SingleChildScrollView(
-              controller: horizontal,
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: width,
-                height: constraints.maxHeight,
-                child: Column(
-                  children: [
-                    _header(noteWidth),
-                    Expanded(
-                      child: widget.tasks.isEmpty
-                          ? Center(
-                              child: Text(
-                                '没有符合筛选条件的任务',
-                                style: TextStyle(color: palette.muted),
-                              ),
-                            )
-                          : Scrollbar(
-                              controller: vertical,
-                              thumbVisibility: true,
-                              child: ListView.builder(
-                                controller: vertical,
-                                itemCount: widget.tasks.length,
-                                itemExtent: widget.dense ? 32 : 40,
-                                itemBuilder: (context, index) =>
-                                    _row(widget.tasks[index], noteWidth),
-                              ),
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              height: constraints.maxHeight,
+              child: Column(
+                children: [
+                  _header(noteWidth),
+                  Expanded(
+                    child: widget.tasks.isEmpty
+                        ? Center(
+                            child: Text(
+                              '没有符合筛选条件的任务',
+                              style: TextStyle(color: palette.muted),
                             ),
-                    ),
-                  ],
-                ),
+                          )
+                        : Scrollbar(
+                            controller: vertical,
+                            thumbVisibility: true,
+                            child: ListView.builder(
+                              controller: vertical,
+                              itemCount: widget.tasks.length,
+                              itemExtent: widget.dense ? 32 : 40,
+                              itemBuilder: (context, index) =>
+                                  _row(widget.tasks[index], noteWidth),
+                            ),
+                          ),
+                  ),
+                ],
               ),
             ),
           ),
-        );
-      },
-    ),
+        ),
+      );
+    },
   );
 
   Widget _cell(

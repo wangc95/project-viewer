@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:project_viewer/main.dart';
 import 'package:project_viewer/models/project.dart';
 import 'package:project_viewer/screens/gantt_view.dart';
+import 'package:project_viewer/screens/task_table_view.dart';
 import 'package:project_viewer/screens/workspace_screen.dart';
 import 'package:project_viewer/screens/welcome_screen.dart';
 import 'package:project_viewer/services/recent_documents.dart';
@@ -135,6 +136,39 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('task table fills the workspace content area', (tester) async {
+    await desktop(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lensTheme(),
+        home: WorkspaceScreen(
+          project: Project.demo(),
+          onHome: () {},
+          onPick: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('任务表'));
+    await tester.pumpAndSettle();
+    final table = find.byType(TaskTableView);
+    final bounds = tester.getRect(table);
+    expect(bounds.left, 0);
+    expect(bounds.right, 1440);
+    final header = find.descendant(
+      of: table,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Container && widget.constraints?.maxHeight == 42,
+      ),
+    );
+    expect(tester.getRect(header).topLeft, bounds.topLeft);
+    final list = find.descendant(of: table, matching: find.byType(ListView));
+    expect(tester.getRect(list).bottom, bounds.bottom);
+    expect(tester.getRect(list).left, bounds.left);
+    expect(tester.getRect(list).right, bounds.right);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('small screens scroll without layout overflow', (tester) async {
     await desktop(tester, size: const Size(390, 844));
