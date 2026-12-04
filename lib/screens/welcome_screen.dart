@@ -100,12 +100,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         children: [
           const Brand(subtitle: true),
           const SizedBox(width: 32),
-          LensButton(
-            '打开文件',
-            quiet: true,
-            color: colors.primary,
-            onPressed: widget.busy ? null : widget.onPick,
-          ),
           LensButton('帮助中心', quiet: true, onPressed: _help),
         ],
       );

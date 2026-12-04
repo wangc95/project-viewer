@@ -27,6 +27,8 @@ void main() {
     await tester.pumpWidget(const ProjectViewerApp());
     await tester.pumpAndSettle();
     expect(find.text('打开 .mpp，即刻读懂项目全貌'), findsOneWidget);
+    expect(find.text('打开文件'), findsNothing);
+    expect(find.text('浏览本地文件'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('查看示例项目'));
     await tester.pumpAndSettle();
