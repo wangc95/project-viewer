@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 abstract final class LensColors {
+  static LensPalette of(BuildContext context) =>
+      LensPalette(Theme.of(context).brightness);
   static const primary = Color(0xFF4F46E5);
   static const ink = Color(0xFF1B2135);
   static const text = Color(0xFF5B6478);
@@ -14,56 +16,97 @@ abstract final class LensColors {
   static const amber = Color(0xFFB45309);
 }
 
-ThemeData lensTheme({bool includeProjectFonts = true}) => ThemeData(
-  useMaterial3: true,
-  fontFamily: 'ProjectViewerUI',
-  fontFamilyFallback: includeProjectFonts ? const ['NotoSansSC'] : const [],
-  scaffoldBackgroundColor: LensColors.background,
-  dialogTheme: const DialogThemeData(
-    backgroundColor: LensColors.background,
-    surfaceTintColor: Colors.transparent,
-  ),
-  drawerTheme: const DrawerThemeData(
-    backgroundColor: LensColors.background,
-    surfaceTintColor: Colors.transparent,
-  ),
-  colorScheme: ColorScheme.fromSeed(
-    seedColor: LensColors.primary,
-    primary: LensColors.primary,
-    surface: Colors.white,
-  ),
-  textTheme: const TextTheme(
-    bodyMedium: TextStyle(fontSize: 13, color: LensColors.ink),
-    bodySmall: TextStyle(fontSize: 11, color: LensColors.muted),
-  ),
-  dividerColor: LensColors.border,
-  tooltipTheme: const TooltipThemeData(
-    waitDuration: Duration(milliseconds: 450),
-  ),
-  scrollbarTheme: ScrollbarThemeData(
-    thumbColor: WidgetStateProperty.all(const Color(0xFFC9CEE0)),
-    thickness: WidgetStateProperty.all(6),
-  ),
-  inputDecorationTheme: InputDecorationTheme(
-    isDense: true,
-    filled: true,
-    fillColor: LensColors.background,
-    hintStyle: const TextStyle(fontSize: 12, color: LensColors.muted),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: LensColors.border),
+class LensPalette {
+  const LensPalette(this.brightness);
+  final Brightness brightness;
+  bool get isDark => brightness == Brightness.dark;
+
+  Color get primary => isDark ? const Color(0xFFA5A0FF) : LensColors.primary;
+  Color get ink => isDark ? const Color(0xFFE8EAF4) : LensColors.ink;
+  Color get text => isDark ? const Color(0xFFB8C0D4) : LensColors.text;
+  Color get muted => isDark ? const Color(0xFF9AA5BC) : LensColors.muted;
+  Color get border => isDark ? const Color(0xFF343C50) : LensColors.border;
+  Color get background =>
+      isDark ? const Color(0xFF141824) : LensColors.background;
+  Color get surface => isDark ? const Color(0xFF1D2332) : Colors.white;
+  Color get lavender => isDark ? const Color(0xFF333052) : LensColors.lavender;
+  Color get green => isDark ? const Color(0xFF4ADE80) : LensColors.green;
+  Color get red => isDark ? const Color(0xFFFB8181) : LensColors.red;
+  Color get teal => isDark ? const Color(0xFF5ED6C8) : LensColors.teal;
+  Color get amber => isDark ? const Color(0xFFFBBF58) : LensColors.amber;
+  Color get surfaceVariant =>
+      isDark ? const Color(0xFF252C3D) : const Color(0xFFF8F9FC);
+  Color get rowBorder =>
+      isDark ? const Color(0xFF2C3446) : const Color(0xFFF0F2F7);
+  Color get criticalBackground =>
+      isDark ? const Color(0xFF382631) : const Color(0xFFFEF7F7);
+  Color get warningBackground =>
+      isDark ? const Color(0xFF3D3221) : const Color(0xFFFEF3C7);
+  Color get warningText =>
+      isDark ? const Color(0xFFFCD68A) : const Color(0xFF92400E);
+  Color get track => isDark ? const Color(0xFF3A4359) : const Color(0xFFEEF0F6);
+}
+
+ThemeData lensTheme({
+  bool includeProjectFonts = true,
+  Brightness brightness = Brightness.light,
+}) {
+  final colors = LensPalette(brightness);
+  return ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    fontFamily: 'ProjectViewerUI',
+    fontFamilyFallback: includeProjectFonts ? const ['NotoSansSC'] : const [],
+    scaffoldBackgroundColor: colors.background,
+    dialogTheme: DialogThemeData(
+      backgroundColor: colors.background,
+      surfaceTintColor: Colors.transparent,
     ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: LensColors.border),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: colors.background,
+      surfaceTintColor: Colors.transparent,
     ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: LensColors.primary),
+    colorScheme: ColorScheme.fromSeed(
+      brightness: brightness,
+      seedColor: LensColors.primary,
+      primary: colors.primary,
+      surface: colors.surface,
     ),
-  ),
-);
+    textTheme: TextTheme(
+      bodyMedium: TextStyle(fontSize: 13, color: colors.ink),
+      bodySmall: TextStyle(fontSize: 11, color: colors.muted),
+    ),
+    dividerColor: colors.border,
+    tooltipTheme: const TooltipThemeData(
+      waitDuration: Duration(milliseconds: 450),
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStateProperty.all(
+        colors.isDark ? colors.track : const Color(0xFFC9CEE0),
+      ),
+      thickness: WidgetStateProperty.all(6),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      isDense: true,
+      filled: true,
+      fillColor: colors.background,
+      hintStyle: TextStyle(fontSize: 12, color: colors.muted),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide(color: colors.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide(color: colors.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide(color: colors.primary),
+      ),
+    ),
+  );
+}
 
 class LensButton extends StatelessWidget {
   const LensButton(
@@ -88,16 +131,19 @@ class LensButton extends StatelessWidget {
     child: TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        foregroundColor: primary ? Colors.white : color ?? LensColors.text,
+        foregroundColor: primary
+            ? Colors.white
+            : color ?? LensColors.of(context).text,
         backgroundColor: primary ? LensColors.primary : Colors.transparent,
-        disabledForegroundColor: LensColors.muted.withValues(alpha: .45),
+        disabledForegroundColor: LensColors.of(context).muted
+            .withValues(alpha: .45),
         padding: EdgeInsets.symmetric(horizontal: label.isEmpty ? 8 : 12),
         minimumSize: Size(label.isEmpty ? 32 : 40, height),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: primary || quiet
               ? BorderSide.none
-              : const BorderSide(color: LensColors.border),
+              : BorderSide(color: LensColors.of(context).border),
         ),
         textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
       ),
@@ -114,24 +160,23 @@ class LensButton extends StatelessWidget {
 }
 
 class LensBadge extends StatelessWidget {
-  const LensBadge(
-    this.text, {
-    super.key,
-    this.color = LensColors.primary,
-    this.background = LensColors.lavender,
-  });
+  const LensBadge(this.text, {super.key, this.color, this.background});
   final String text;
-  final Color color, background;
+  final Color? color, background;
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
     decoration: BoxDecoration(
-      color: background,
+      color: background ?? LensColors.of(context).lavender,
       borderRadius: BorderRadius.circular(4),
     ),
     child: Text(
       text,
-      style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w600),
+      style: TextStyle(
+        color: color ?? LensColors.of(context).primary,
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+      ),
     ),
   );
 }
@@ -179,9 +224,12 @@ class Brand extends StatelessWidget {
                 ),
               ),
               if (subtitle)
-                const Text(
+                Text(
                   'Microsoft Project 文件查看器',
-                  style: TextStyle(fontSize: 10, color: LensColors.muted),
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: LensColors.of(context).muted,
+                  ),
                 ),
             ],
           ),
@@ -202,8 +250,8 @@ class LensCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: padding,
     decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: LensColors.border),
+      color: LensColors.of(context).surface,
+      border: Border.all(color: LensColors.of(context).border),
       borderRadius: BorderRadius.circular(14),
     ),
     child: child,
@@ -226,7 +274,7 @@ class ProgressTrack extends StatelessWidget {
     child: LinearProgressIndicator(
       value: value / 100,
       minHeight: height,
-      backgroundColor: const Color(0xFFEEF0F6),
+      backgroundColor: LensColors.of(context).track,
       color: color,
     ),
   );
@@ -254,10 +302,10 @@ class SearchBox extends StatelessWidget {
       style: const TextStyle(fontSize: 12),
       decoration: InputDecoration(
         hintText: hint,
-        prefixIcon: const Icon(
+        prefixIcon: Icon(
           Icons.search_rounded,
           size: 17,
-          color: LensColors.muted,
+          color: LensColors.of(context).muted,
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 34),
       ),
@@ -278,9 +326,9 @@ class HorizontalBar extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     height: height,
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      border: Border(bottom: BorderSide(color: LensColors.border)),
+    decoration: BoxDecoration(
+      color: LensColors.of(context).surface,
+      border: Border(bottom: BorderSide(color: LensColors.of(context).border)),
     ),
     padding: EdgeInsets.symmetric(horizontal: padding),
     child: SingleChildScrollView(

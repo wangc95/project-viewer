@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../widgets/design_system.dart';
 import '../services/project_importer.dart';
 import '../services/recent_documents.dart';
+import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
 
 class WelcomeScreen extends StatefulWidget {
@@ -19,6 +20,8 @@ class WelcomeScreen extends StatefulWidget {
     this.onOpenRecent,
     this.busy = false,
     this.showWindowControls = false,
+    this.themeMode = ThemeMode.system,
+    this.onCycleTheme,
   });
   final VoidCallback onOpenDemo, onPick;
   final Future<void> Function(Uint8List, String) onDrop;
@@ -27,11 +30,15 @@ class WelcomeScreen extends StatefulWidget {
   final Future<void> Function(RecentDocument)? onOpenRecent;
   final bool busy;
   final bool showWindowControls;
+  final ThemeMode themeMode;
+  final VoidCallback? onCycleTheme;
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
+  LensPalette get colors => LensColors.of(context);
+
   String query = '';
   bool dragging = false;
   final searchController = TextEditingController();
@@ -72,17 +79,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       Container(
         height: 40,
         padding: const EdgeInsets.symmetric(horizontal: 32),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: LensColors.border)),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.border)),
         ),
-        child: const Row(
+        child: Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Text(
-              'v0.0.2',
-              style: TextStyle(fontSize: 11, color: LensColors.muted),
-            ),
+            Text('v0.0.2', style: TextStyle(fontSize: 11, color: colors.muted)),
           ],
         ),
       ),
@@ -99,7 +103,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           LensButton(
             '打开文件',
             quiet: true,
-            color: LensColors.primary,
+            color: colors.primary,
             onPressed: widget.busy ? null : widget.onPick,
           ),
           LensButton('帮助中心', quiet: true, onPressed: _help),
@@ -127,6 +131,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               ),
             ),
           ),
+          const SizedBox(width: 8),
+          ThemeToggleButton(
+            mode: widget.themeMode,
+            onPressed: widget.onCycleTheme,
+          ),
           if (widget.showWindowControls) ...[
             const SizedBox(width: 12),
             const WindowControls(),
@@ -138,9 +147,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         child: Container(
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 32),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(bottom: BorderSide(color: LensColors.border)),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            border: Border(bottom: BorderSide(color: colors.border)),
           ),
           child: constraints.maxWidth >= 800
               ? Row(
@@ -207,13 +216,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         },
         child: CustomPaint(
           foregroundPainter: DashedBorder(
-            color: dragging ? LensColors.primary : const Color(0xFFC9CFE3),
+            color: dragging ? colors.primary : colors.border,
           ),
           child: Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 42),
             decoration: BoxDecoration(
-              color: dragging ? LensColors.lavender : Colors.white,
+              color: dragging ? colors.lavender : colors.surface,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
@@ -221,8 +230,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 Container(
                   width: 60,
                   height: 60,
-                  decoration: const BoxDecoration(
-                    color: LensColors.lavender,
+                  decoration: BoxDecoration(
+                    color: colors.lavender,
                     shape: BoxShape.circle,
                   ),
                   child: widget.busy
@@ -230,9 +239,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                           padding: EdgeInsets.all(18),
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(
+                      : Icon(
                           Icons.upload_file_outlined,
-                          color: LensColors.primary,
+                          color: colors.primary,
                           size: 29,
                         ),
                 ),
@@ -246,9 +255,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   '单文件最大 200 MB · 文件仅在本地读取',
-                  style: TextStyle(fontSize: 12, color: LensColors.muted),
+                  style: TextStyle(fontSize: 12, color: colors.muted),
                 ),
                 const SizedBox(height: 20),
                 Wrap(
@@ -267,7 +276,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       '查看示例项目',
                       icon: Icons.play_circle_outline_rounded,
                       quiet: true,
-                      color: LensColors.primary,
+                      color: colors.primary,
                       height: 43,
                       onPressed: widget.onOpenDemo,
                     ),
@@ -282,17 +291,17 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   children: [
                     Text(
                       '支持格式',
-                      style: TextStyle(fontSize: 11, color: LensColors.muted),
+                      style: TextStyle(fontSize: 11, color: colors.muted),
                     ),
                     LensBadge(
                       '.XML (MSPDI)',
-                      color: LensColors.text,
-                      background: Color(0xFFF1F3F9),
+                      color: colors.text,
+                      background: colors.surfaceVariant,
                     ),
                     LensBadge(
                       ProjectImporter.supportsMpp ? '.MPP / .MPT' : 'MPP 请用桌面版',
-                      color: LensColors.text,
-                      background: const Color(0xFFF1F3F9),
+                      color: colors.text,
+                      background: colors.surfaceVariant,
                     ),
                   ],
                 ),
@@ -304,7 +313,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       const SizedBox(height: 28),
       Row(
         children: [
-          const Icon(Icons.history_rounded, size: 18, color: LensColors.text),
+          Icon(Icons.history_rounded, size: 18, color: colors.text),
           const SizedBox(width: 8),
           const Text(
             '最近使用',
@@ -313,8 +322,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           const SizedBox(width: 8),
           LensBadge(
             '${widget.recentDocuments.length}',
-            color: LensColors.muted,
-            background: const Color(0xFFE9ECF4),
+            color: colors.muted,
+            background: colors.surfaceVariant,
           ),
         ],
       ),
@@ -336,7 +345,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       ? '打开一个本地项目文件后，会在这里显示最近使用的文档。'
                       : '没有匹配的文档，试试其他关键词。',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: LensColors.muted),
+                  style: TextStyle(color: colors.muted),
                 ),
               ),
             );
@@ -361,7 +370,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   );
 
   Widget _projectCard(RecentDocument document) => Material(
-    color: Colors.white,
+    color: colors.surface,
     borderRadius: BorderRadius.circular(14),
     child: InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -371,7 +380,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       child: Container(
         padding: const EdgeInsets.all(17),
         decoration: BoxDecoration(
-          border: Border.all(color: LensColors.border),
+          border: Border.all(color: colors.border),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
@@ -383,12 +392,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: LensColors.primary.withValues(alpha: .09),
+                    color: colors.primary.withValues(alpha: .09),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.description_outlined,
-                    color: LensColors.primary,
+                    color: colors.primary,
                     size: 23,
                   ),
                 ),
@@ -408,18 +417,15 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       const SizedBox(height: 3),
                       Text(
                         '${_formatSize(document.sizeBytes)} · ${_formatOpenedAt(document.openedAt)}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: LensColors.muted,
-                        ),
+                        style: TextStyle(fontSize: 11, color: colors.muted),
                       ),
                     ],
                   ),
                 ),
-                const Icon(
+                Icon(
                   Icons.chevron_right_rounded,
                   size: 18,
-                  color: LensColors.muted,
+                  color: colors.muted,
                 ),
               ],
             ),
@@ -438,23 +444,23 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                const Text(
+                Text(
                   '整体进度',
-                  style: TextStyle(fontSize: 11, color: LensColors.text),
+                  style: TextStyle(fontSize: 11, color: colors.text),
                 ),
                 const Spacer(),
                 Text(
                   '${document.progress}%',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: LensColors.primary,
+                    color: colors.primary,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            ProgressTrack(document.progress, color: LensColors.primary),
+            ProgressTrack(document.progress, color: colors.primary),
           ],
         ),
       ),
@@ -485,9 +491,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Widget _stat(IconData icon, String label) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 13, color: LensColors.muted),
+      Icon(icon, size: 13, color: colors.muted),
       const SizedBox(width: 4),
-      Text(label, style: const TextStyle(fontSize: 11, color: LensColors.text)),
+      Text(label, style: TextStyle(fontSize: 11, color: colors.text)),
     ],
   );
 
@@ -497,12 +503,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
+            Row(
               children: [
                 Icon(
                   Icons.auto_awesome_outlined,
                   size: 17,
-                  color: LensColors.primary,
+                  color: colors.primary,
                 ),
                 SizedBox(width: 8),
                 Text(
@@ -521,7 +527,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         ),
       ),
       const SizedBox(height: 20),
-      const LensCard(
+      LensCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -530,7 +536,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 Icon(
                   Icons.verified_user_outlined,
                   size: 17,
-                  color: LensColors.teal,
+                  color: colors.teal,
                 ),
                 SizedBox(width: 8),
                 Text(
@@ -542,11 +548,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             SizedBox(height: 12),
             Text(
               '所有解析均在本地完成，文件不会离开你的设备。默认以只读模式打开，避免误改源文件，宏与外部链接不会被执行。',
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.8,
-                color: LensColors.text,
-              ),
+              style: TextStyle(fontSize: 12, height: 1.8, color: colors.text),
             ),
             SizedBox(height: 12),
             Wrap(
@@ -555,18 +557,24 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               children: [
                 LensBadge(
                   '本地解析',
-                  color: LensColors.teal,
-                  background: Color(0xFFE6F7F5),
+                  color: colors.teal,
+                  background: colors.isDark
+                      ? colors.teal.withValues(alpha: .16)
+                      : const Color(0xFFE6F7F5),
                 ),
                 LensBadge(
                   '零上传',
-                  color: LensColors.teal,
-                  background: Color(0xFFE6F7F5),
+                  color: colors.teal,
+                  background: colors.isDark
+                      ? colors.teal.withValues(alpha: .16)
+                      : const Color(0xFFE6F7F5),
                 ),
                 LensBadge(
                   '只读保护',
-                  color: LensColors.teal,
-                  background: Color(0xFFE6F7F5),
+                  color: colors.teal,
+                  background: colors.isDark
+                      ? colors.teal.withValues(alpha: .16)
+                      : const Color(0xFFE6F7F5),
                 ),
               ],
             ),
@@ -582,10 +590,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(
+            Icon(
               Icons.check_circle_outline_rounded,
               size: 16,
-              color: LensColors.green,
+              color: colors.green,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -602,10 +610,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   const SizedBox(height: 2),
                   Text(
                     description,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: LensColors.muted,
-                    ),
+                    style: TextStyle(fontSize: 11, color: colors.muted),
                   ),
                 ],
               ),

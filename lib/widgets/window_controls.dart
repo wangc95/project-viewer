@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'design_system.dart';
+
 const MethodChannel _windowChannel = MethodChannel('projectviewer/window');
 
 /// True on desktop runners that hide their native title bar.
@@ -116,14 +118,13 @@ class _WindowButtonState extends State<_WindowButton> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = LensColors.of(context);
     final background = !hovered
         ? Colors.transparent
         : widget.close
         ? const Color(0xFFE81123)
-        : const Color(0xFFE8EAF0);
-    final foreground = hovered && widget.close
-        ? Colors.white
-        : const Color(0xFF4B5563);
+        : palette.track;
+    final foreground = hovered && widget.close ? Colors.white : palette.text;
     return Semantics(
       button: true,
       label: widget.label,

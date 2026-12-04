@@ -19,21 +19,54 @@ import 'widgets/window_controls.dart';
 void main(List<String> arguments) =>
     runApp(ProjectViewerApp(initialPaths: arguments));
 
-class ProjectViewerApp extends StatelessWidget {
+class ProjectViewerApp extends StatefulWidget {
   const ProjectViewerApp({super.key, this.initialPaths = const []});
   final List<String> initialPaths;
+  @override
+  State<ProjectViewerApp> createState() => _ProjectViewerAppState();
+}
+
+class _ProjectViewerAppState extends State<ProjectViewerApp> {
+  ThemeMode themeMode = ThemeMode.system;
+  late final _lightTheme = lensTheme(includeProjectFonts: false);
+  late final _darkTheme = lensTheme(
+    includeProjectFonts: false,
+    brightness: Brightness.dark,
+  );
+
+  void cycleTheme() => setState(() {
+    themeMode = switch (themeMode) {
+      ThemeMode.light => ThemeMode.dark,
+      ThemeMode.dark => ThemeMode.system,
+      ThemeMode.system => ThemeMode.light,
+    };
+  });
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'ProjectViewer · Microsoft Project 文件查看器',
     debugShowCheckedModeBanner: false,
-    theme: lensTheme(includeProjectFonts: false),
-    home: ProjectHome(initialPaths: initialPaths),
+    theme: _lightTheme,
+    darkTheme: _darkTheme,
+    themeMode: themeMode,
+    home: ProjectHome(
+      initialPaths: widget.initialPaths,
+      themeMode: themeMode,
+      onCycleTheme: cycleTheme,
+    ),
   );
 }
 
 class ProjectHome extends StatefulWidget {
-  const ProjectHome({super.key, this.initialPaths = const []});
+  const ProjectHome({
+    super.key,
+    this.initialPaths = const [],
+    this.themeMode = ThemeMode.system,
+    this.onCycleTheme,
+  });
   final List<String> initialPaths;
+  final ThemeMode themeMode;
+  final VoidCallback? onCycleTheme;
   @override
   State<ProjectHome> createState() => _ProjectHomeState();
 }
@@ -44,6 +77,7 @@ class _ProjectHomeState extends State<ProjectHome> {
   List<RecentDocument> recentDocuments = const [];
   final _desktopFiles = DesktopFiles();
   late final _documentTheme = lensTheme();
+  late final _darkDocumentTheme = lensTheme(brightness: Brightness.dark);
   Future<void> _pendingOpens = Future<void>.value();
 
   @override
@@ -218,13 +252,17 @@ class _ProjectHomeState extends State<ProjectHome> {
     // Only project data needs the complete CJK fonts. Keep them off the
     // first-frame path while retaining every glyph for arbitrary file content.
     data: project != null || recentDocuments.isNotEmpty
-        ? _documentTheme
+        ? Theme.of(context).brightness == Brightness.dark
+              ? _darkDocumentTheme
+              : _documentTheme
         : Theme.of(context),
     child: Scaffold(
       body: project == null
           ? WelcomeScreen(
               busy: busy,
               showWindowControls: hasCustomWindowControls,
+              themeMode: widget.themeMode,
+              onCycleTheme: widget.onCycleTheme,
               onPick: pickFile,
               onDrop: (bytes, name) => openBytes(bytes, name),
               onDropWithPath: (bytes, name, path) =>
@@ -241,6 +279,8 @@ class _ProjectHomeState extends State<ProjectHome> {
               onHome: () => setState(() => project = null),
               onPick: pickFile,
               showWindowControls: hasCustomWindowControls,
+              themeMode: widget.themeMode,
+              onCycleTheme: widget.onCycleTheme,
             ),
     ),
   );

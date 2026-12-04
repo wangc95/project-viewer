@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
 import '../widgets/design_system.dart';
+import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
 import 'gantt_view.dart';
 import 'task_table_view.dart';
@@ -21,15 +22,21 @@ class WorkspaceScreen extends StatefulWidget {
     required this.onHome,
     required this.onPick,
     this.showWindowControls = false,
+    this.themeMode = ThemeMode.system,
+    this.onCycleTheme,
   });
   final Project project;
   final VoidCallback onHome, onPick;
   final bool showWindowControls;
+  final ThemeMode themeMode;
+  final VoidCallback? onCycleTheme;
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
 
 class _WorkspaceScreenState extends State<WorkspaceScreen> {
+  LensPalette get colors => LensColors.of(context);
+
   final scaffoldKey = GlobalKey<ScaffoldState>();
   ProjectView view = ProjectView.gantt;
   TaskFilter filter = TaskFilter.all;
@@ -171,21 +178,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       child: Container(
         height: 56,
         padding: const EdgeInsets.symmetric(horizontal: 20),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(bottom: BorderSide(color: LensColors.border)),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(bottom: BorderSide(color: colors.border)),
         ),
         child: Row(
           children: [
             Brand(onTap: widget.onHome, compact: constraints.maxWidth < 600),
             const SizedBox(width: 16),
-            Container(width: 1, height: 24, color: LensColors.border),
+            Container(width: 1, height: 24, color: colors.border),
             const SizedBox(width: 16),
-            const Icon(
-              Icons.description_outlined,
-              size: 18,
-              color: LensColors.primary,
-            ),
+            Icon(Icons.description_outlined, size: 18, color: colors.primary),
             const SizedBox(width: 8),
             Expanded(
               child: Tooltip(
@@ -201,10 +204,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            const LensBadge(
+            LensBadge(
               '只读',
-              color: LensColors.text,
-              background: Color(0xFFF1F3F9),
+              color: colors.text,
+              background: colors.surfaceVariant,
             ),
             if (constraints.maxWidth > 950 && widget.project.isDemo) ...[
               const SizedBox(width: 8),
@@ -236,6 +239,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 onPressed: widget.onHome,
               ),
             ),
+            const SizedBox(width: 8),
+            ThemeToggleButton(
+              mode: widget.themeMode,
+              onPressed: widget.onCycleTheme,
+            ),
             if (widget.showWindowControls) ...[
               const SizedBox(width: 8),
               const WindowControls(),
@@ -250,9 +258,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     width: double.infinity,
     height: 46,
     padding: const EdgeInsets.symmetric(horizontal: 20),
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      border: Border(bottom: BorderSide(color: LensColors.border)),
+    decoration: BoxDecoration(
+      color: colors.surface,
+      border: Border(bottom: BorderSide(color: colors.border)),
     ),
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -273,7 +281,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 child: TextButton(
                   onPressed: null,
                   style: TextButton.styleFrom(
-                    disabledForegroundColor: LensColors.muted,
+                    disabledForegroundColor: colors.muted,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                   ),
                   child: Row(
@@ -299,7 +307,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
-            color: view == target ? LensColors.primary : Colors.transparent,
+            color: view == target ? colors.primary : Colors.transparent,
             width: 2,
           ),
         ),
@@ -309,7 +317,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           Icon(
             icon,
             size: 16,
-            color: view == target ? LensColors.primary : LensColors.text,
+            color: view == target ? colors.primary : colors.text,
           ),
           const SizedBox(width: 6),
           Text(
@@ -317,7 +325,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: view == target ? FontWeight.w600 : FontWeight.w400,
-              color: view == target ? LensColors.primary : LensColors.text,
+              color: view == target ? colors.primary : colors.text,
             ),
           ),
         ],
@@ -361,7 +369,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           _toggle(
             '关键路径',
             critical,
-            LensColors.red,
+            colors.red,
             () => setState(() => critical = !critical),
           ),
           const SizedBox(width: 8),
@@ -374,7 +382,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             child: _toggle(
               '基线对比',
               baseline,
-              LensColors.text,
+              colors.text,
               widget.project.hasBaseline
                   ? () => setState(() => baseline = !baseline)
                   : null,
@@ -384,7 +392,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           _toggle(
             '里程碑',
             milestones,
-            LensColors.primary,
+            colors.primary,
             () => setState(() => milestones = !milestones),
           ),
           const SizedBox(width: 20),
@@ -392,7 +400,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             decoration: BoxDecoration(
-              border: Border.all(color: LensColors.border),
+              border: Border.all(color: colors.border),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(
@@ -486,7 +494,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           const SizedBox(width: 8),
           LensButton(
             '清除筛选',
-            color: LensColors.primary,
+            color: colors.primary,
             quiet: true,
             icon: Icons.close_rounded,
             onPressed: () => setState(() {
@@ -505,98 +513,87 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     height: 32,
     padding: const EdgeInsets.symmetric(horizontal: 10),
     decoration: BoxDecoration(
-      border: Border.all(color: LensColors.border),
+      border: Border.all(color: colors.border),
       borderRadius: BorderRadius.circular(8),
     ),
     child: Row(
       children: [
-        Icon(icon, size: 15, color: LensColors.text),
+        Icon(icon, size: 15, color: colors.text),
         const SizedBox(width: 6),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 12, color: LensColors.text),
-        ),
+        Text(label, style: TextStyle(fontSize: 12, color: colors.text)),
         const SizedBox(width: 6),
-        const Icon(
-          Icons.expand_more_rounded,
-          size: 14,
-          color: LensColors.muted,
-        ),
+        Icon(Icons.expand_more_rounded, size: 14, color: colors.muted),
       ],
     ),
   );
 
-  Widget _toggle(String label, bool value, Color color, VoidCallback? onTap) =>
-      Opacity(
-        opacity: onTap == null ? .45 : 1,
-        child: InkWell(
-          onTap: onTap,
+  Widget _toggle(
+    String label,
+    bool value,
+    Color color,
+    VoidCallback? onTap,
+  ) => Opacity(
+    opacity: onTap == null ? .45 : 1,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: value ? color.withValues(alpha: .09) : Colors.transparent,
+          border: Border.all(color: value ? Colors.transparent : colors.border),
           borderRadius: BorderRadius.circular(8),
-          child: Container(
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: value ? color.withValues(alpha: .09) : Colors.transparent,
-              border: Border.all(
-                color: value ? Colors.transparent : LensColors.border,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: 28,
-                  height: 16,
-                  padding: const EdgeInsets.all(2),
-                  alignment: value
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  decoration: BoxDecoration(
-                    color: value ? color : const Color(0xFFDCE0EC),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Container(
-                    width: 12,
-                    height: 12,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: value ? color : LensColors.text,
-                    fontWeight: value ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
-          ),
         ),
-      );
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: 28,
+              height: 16,
+              padding: const EdgeInsets.all(2),
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: value ? color : colors.track,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: value ? color : colors.text,
+                fontWeight: value ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _readOnlyNotice() => Container(
     height: 34,
-    color: const Color(0xFFFEF3C7),
+    color: colors.warningBackground,
     padding: const EdgeInsets.symmetric(horizontal: 20),
     child: Row(
       children: [
-        const Icon(
-          Icons.info_outline_rounded,
-          size: 14,
-          color: LensColors.amber,
-        ),
+        Icon(Icons.info_outline_rounded, size: 14, color: colors.amber),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             '当前以只读模式查看，源文件未被修改。关键路径共 ${widget.project.tasks.where((t) => t.critical).length} 个任务。',
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+            style: TextStyle(fontSize: 11, color: colors.warningText),
           ),
         ),
         TextButton(
@@ -605,9 +602,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             '只读模式',
             '你可以切换视图、搜索、筛选与导出任务数据。\n\n所有操作均不会修改原始项目文件。',
           ),
-          child: const Text(
+          child: Text(
             '了解只读限制 ›',
-            style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+            style: TextStyle(fontSize: 11, color: colors.warningText),
           ),
         ),
       ],
@@ -621,36 +618,36 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         view == ProjectView.gantt
             ? '${widget.project.tasks.length} 个任务'
             : '共 ${tasks.where((t) => !t.summary).length} 条任务记录',
-        style: const TextStyle(fontSize: 11, color: LensColors.text),
+        style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
       Text(
         '${widget.project.tasks.where((t) => t.summary).length} 个阶段',
-        style: const TextStyle(fontSize: 11, color: LensColors.text),
+        style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
-      const Icon(Icons.diamond_outlined, size: 12, color: LensColors.amber),
+      Icon(Icons.diamond_outlined, size: 12, color: colors.amber),
       const SizedBox(width: 4),
       Text(
         '${widget.project.tasks.where((t) => t.milestone).length} 个里程碑',
-        style: const TextStyle(fontSize: 11, color: LensColors.text),
+        style: TextStyle(fontSize: 11, color: colors.text),
       ),
       const SizedBox(width: 16),
       Text(
         '整体完成 ${widget.project.progress}%',
-        style: const TextStyle(fontSize: 11, color: LensColors.primary),
+        style: TextStyle(fontSize: 11, color: colors.primary),
       ),
       const SizedBox(width: 32),
       Text(
         view == ProjectView.gantt
             ? '缩放 ${(zoom * 100).round()}% · 每周 ${(zoom * 40).round()}px'
             : '${dateLabel(widget.project.start)} — ${dateLabel(widget.project.finish)}',
-        style: const TextStyle(fontSize: 11, color: LensColors.muted),
+        style: TextStyle(fontSize: 11, color: colors.muted),
       ),
       const SizedBox(width: 20),
-      const Icon(Icons.lock_outline_rounded, size: 11, color: LensColors.muted),
+      Icon(Icons.lock_outline_rounded, size: 11, color: colors.muted),
       const SizedBox(width: 4),
-      const Text('只读', style: TextStyle(fontSize: 11, color: LensColors.muted)),
+      Text('只读', style: TextStyle(fontSize: 11, color: colors.muted)),
     ],
   );
 
@@ -665,11 +662,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             padding: const EdgeInsets.fromLTRB(24, 18, 12, 18),
             child: Row(
               children: [
-                const Icon(
-                  Icons.article_outlined,
-                  size: 19,
-                  color: LensColors.primary,
-                ),
+                Icon(Icons.article_outlined, size: 19, color: colors.primary),
                 const SizedBox(width: 8),
                 const Text(
                   '任务详情',
@@ -697,16 +690,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       LensBadge('ID ${task.id}'),
                       if (task.summary) const LensBadge('汇总任务'),
                       if (task.milestone)
-                        const LensBadge(
+                        LensBadge(
                           '里程碑',
-                          color: LensColors.amber,
-                          background: Color(0xFFFEF3C7),
+                          color: colors.amber,
+                          background: colors.warningBackground,
                         ),
                       if (task.critical)
-                        const LensBadge(
+                        LensBadge(
                           '关键任务',
-                          color: LensColors.red,
-                          background: Color(0xFFFEE2E2),
+                          color: colors.red,
+                          background: colors.criticalBackground,
                         ),
                     ],
                   ),
@@ -722,15 +715,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   const SizedBox(height: 24),
                   Row(
                     children: [
-                      const Text(
+                      Text(
                         '完成进度',
-                        style: TextStyle(fontSize: 12, color: LensColors.text),
+                        style: TextStyle(fontSize: 12, color: colors.text),
                       ),
                       const Spacer(),
                       Text(
                         '${task.progress}%',
-                        style: const TextStyle(
-                          color: LensColors.primary,
+                        style: TextStyle(
+                          color: colors.primary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -770,15 +763,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: LensColors.background,
+                      color: colors.background,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       task.notes.isEmpty ? '暂无备注' : task.notes,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         height: 1.8,
-                        color: LensColors.text,
+                        color: colors.text,
                       ),
                     ),
                   ),
@@ -786,16 +779,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             ),
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.all(20),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.lock_outline, size: 13, color: LensColors.muted),
+                Icon(Icons.lock_outline, size: 13, color: colors.muted),
                 SizedBox(width: 6),
                 Text(
                   '只读模式 · 原始文件保持不变',
-                  style: TextStyle(fontSize: 11, color: LensColors.muted),
+                  style: TextStyle(fontSize: 11, color: colors.muted),
                 ),
               ],
             ),
@@ -809,12 +802,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     padding: const EdgeInsets.symmetric(vertical: 10),
     child: Row(
       children: [
-        Icon(icon, size: 16, color: LensColors.muted),
+        Icon(icon, size: 16, color: colors.muted),
         const SizedBox(width: 10),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 12, color: LensColors.text),
-        ),
+        Text(label, style: TextStyle(fontSize: 12, color: colors.text)),
         const SizedBox(width: 20),
         Expanded(
           child: Text(

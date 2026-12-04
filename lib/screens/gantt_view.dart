@@ -41,6 +41,8 @@ class _GanttViewState extends State<GanttView> {
     super.dispose();
   }
 
+  LensPalette get palette => LensColors.of(context);
+
   double get tableWidth => widget.showResources ? 640 : 536;
   static const rowHeight = 34.0;
   double get weekWidth => 40 * widget.zoom;
@@ -51,12 +53,12 @@ class _GanttViewState extends State<GanttView> {
   @override
   Widget build(BuildContext context) {
     if (widget.tasks.isEmpty) {
-      return const Center(
-        child: Text('没有符合筛选条件的任务', style: TextStyle(color: LensColors.muted)),
+      return Center(
+        child: Text('没有符合筛选条件的任务', style: TextStyle(color: palette.muted)),
       );
     }
     return Container(
-      color: Colors.white,
+      color: palette.surface,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final chartWidth = math.max(
@@ -117,6 +119,7 @@ class _GanttViewState extends State<GanttView> {
                                       weekWidth: weekWidth,
                                       highlight: widget.critical,
                                       demo: widget.project.isDemo,
+                                      palette: palette,
                                     ),
                                   ),
                                 ),
@@ -140,7 +143,7 @@ class _GanttViewState extends State<GanttView> {
     String text,
     double width, {
     bool center = false,
-    Color color = LensColors.text,
+    Color? color,
     bool header = false,
   }) => SizedBox(
     width: width,
@@ -152,7 +155,7 @@ class _GanttViewState extends State<GanttView> {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: header ? 11 : 10.5,
-          color: color,
+          color: color ?? palette.text,
           fontWeight: header ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
@@ -162,11 +165,11 @@ class _GanttViewState extends State<GanttView> {
   Widget _tableHeader() => Container(
     width: tableWidth,
     height: 46,
-    decoration: const BoxDecoration(
-      color: Color(0xFFF8F9FC),
+    decoration: BoxDecoration(
+      color: palette.surfaceVariant,
       border: Border(
-        right: BorderSide(color: LensColors.border),
-        bottom: BorderSide(color: LensColors.border),
+        right: BorderSide(color: palette.border),
+        bottom: BorderSide(color: palette.border),
       ),
     ),
     child: Row(
@@ -184,26 +187,26 @@ class _GanttViewState extends State<GanttView> {
 
   Widget _taskRow(ProjectTask task) => Material(
     color: task.id == widget.selectedId
-        ? LensColors.lavender
+        ? palette.lavender
         : task.summary
-        ? const Color(0xFFF8F9FC)
+        ? palette.surfaceVariant
         : task.critical && widget.critical
-        ? const Color(0xFFFEF7F7)
-        : Colors.white,
+        ? palette.criticalBackground
+        : palette.surface,
     child: InkWell(
       onTap: () => widget.onSelect(task),
       child: Container(
         width: tableWidth,
         height: rowHeight,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(
-            right: BorderSide(color: LensColors.border),
-            bottom: BorderSide(color: Color(0xFFF0F2F7)),
+            right: BorderSide(color: palette.border),
+            bottom: BorderSide(color: palette.rowBorder),
           ),
         ),
         child: Row(
           children: [
-            _cell('${task.id}', 40, center: true, color: LensColors.muted),
+            _cell('${task.id}', 40, center: true, color: palette.muted),
             SizedBox(
               width: 219,
               child: Padding(
@@ -222,13 +225,13 @@ class _GanttViewState extends State<GanttView> {
             _cell(
               task.predecessor.isEmpty ? '—' : task.predecessor,
               56,
-              color: LensColors.primary,
+              color: palette.primary,
             ),
             if (widget.showResources)
               _cell(
                 task.resource.isEmpty ? '—' : task.resource,
                 104,
-                color: LensColors.muted,
+                color: palette.muted,
               ),
           ],
         ),
@@ -250,7 +253,7 @@ class _GanttViewState extends State<GanttView> {
     }
     return Container(
       width: width,
-      color: const Color(0xFFF8F9FC),
+      color: palette.surfaceVariant,
       child: Column(
         children: [
           SizedBox(
@@ -261,17 +264,17 @@ class _GanttViewState extends State<GanttView> {
                     (month) => Container(
                       width: month.$2 * weekWidth,
                       alignment: Alignment.center,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         border: Border(
-                          right: BorderSide(color: LensColors.border),
-                          bottom: BorderSide(color: LensColors.border),
+                          right: BorderSide(color: palette.border),
+                          bottom: BorderSide(color: palette.border),
                         ),
                       ),
                       child: Text(
                         month.$1,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
-                          color: LensColors.text,
+                          color: palette.text,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -288,18 +291,15 @@ class _GanttViewState extends State<GanttView> {
                 return Container(
                   width: weekWidth,
                   alignment: Alignment.center,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     border: Border(
-                      right: BorderSide(color: LensColors.border),
-                      bottom: BorderSide(color: LensColors.border),
+                      right: BorderSide(color: palette.border),
+                      bottom: BorderSide(color: palette.border),
                     ),
                   ),
                   child: Text(
                     '${date.month}/${date.day}',
-                    style: const TextStyle(
-                      fontSize: 9,
-                      color: LensColors.muted,
-                    ),
+                    style: TextStyle(fontSize: 9, color: palette.muted),
                   ),
                 );
               }),
@@ -321,27 +321,29 @@ class _GanttViewState extends State<GanttView> {
           weekWidth,
     );
     final color = task.critical && widget.critical
-        ? LensColors.red
+        ? palette.red
         : task.progress == 100
-        ? LensColors.green
-        : LensColors.primary;
+        ? palette.green
+        : palette.primary;
     return Container(
       width: width,
       height: rowHeight,
       decoration: BoxDecoration(
         color: task.id == widget.selectedId
-            ? const Color(0xFFF4F4FF)
+            ? palette.lavender
             : task.summary
-            ? const Color(0xFFF8F9FC)
+            ? palette.surfaceVariant
             : task.critical && widget.critical
-            ? const Color(0xFFFEF7F7)
-            : Colors.white,
-        border: const Border(bottom: BorderSide(color: Color(0xFFF0F2F7))),
+            ? palette.criticalBackground
+            : palette.surface,
+        border: Border(bottom: BorderSide(color: palette.rowBorder)),
       ),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned.fill(child: CustomPaint(painter: GridPainter(weekWidth))),
+          Positioned.fill(
+            child: CustomPaint(painter: GridPainter(weekWidth, palette)),
+          ),
           if (widget.baseline &&
               !task.milestone &&
               (widget.project.isDemo || task.hasBaseline))
@@ -368,7 +370,9 @@ class _GanttViewState extends State<GanttView> {
                     : barWidth * .88,
                 height: 3,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFB4BCCF),
+                  color: palette.isDark
+                      ? palette.muted
+                      : const Color(0xFFB4BCCF),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -388,7 +392,9 @@ class _GanttViewState extends State<GanttView> {
                           width: 12,
                           height: 12,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF59E0B),
+                            color: palette.isDark
+                                ? palette.amber
+                                : const Color(0xFFF59E0B),
                             borderRadius: BorderRadius.circular(1),
                           ),
                         ),
@@ -398,7 +404,9 @@ class _GanttViewState extends State<GanttView> {
                         width: barWidth,
                         height: 9,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF3E4B6B),
+                          color: palette.isDark
+                              ? palette.text
+                              : const Color(0xFF3E4B6B),
                           borderRadius: BorderRadius.circular(2),
                         ),
                       )
@@ -435,12 +443,13 @@ class _GanttViewState extends State<GanttView> {
 }
 
 class GridPainter extends CustomPainter {
-  GridPainter(this.weekWidth);
+  GridPainter(this.weekWidth, this.palette);
   final double weekWidth;
+  final LensPalette palette;
   @override
   void paint(Canvas canvas, Size size) {
     final line = Paint()
-      ..color = const Color(0xFFEEF0F6)
+      ..color = palette.rowBorder
       ..strokeWidth = 1;
     for (double x = 0; x < size.width; x += weekWidth) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), line);
@@ -449,7 +458,7 @@ class GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(GridPainter oldDelegate) =>
-      weekWidth != oldDelegate.weekWidth;
+      weekWidth != oldDelegate.weekWidth || palette != oldDelegate.palette;
 }
 
 class DependencyPainter extends CustomPainter {
@@ -458,11 +467,13 @@ class DependencyPainter extends CustomPainter {
     required this.start,
     required this.weekWidth,
     required this.highlight,
+    required this.palette,
     this.demo = false,
   });
   final List<ProjectTask> tasks;
   final DateTime start;
   final double weekWidth;
+  final LensPalette palette;
   final bool highlight, demo;
   @override
   void paint(Canvas canvas, Size size) {
@@ -503,7 +514,9 @@ class DependencyPainter extends CustomPainter {
         final y1 = prev * 34.0 + 17, y2 = i * 34.0 + 17;
         final paint = Paint()
           ..color = task.critical && highlight
-              ? LensColors.red.withValues(alpha: .5)
+              ? palette.red.withValues(alpha: palette.isDark ? .75 : .5)
+              : palette.isDark
+              ? palette.muted
               : const Color(0xFFADB5CA)
           ..strokeWidth = .9
           ..style = PaintingStyle.stroke;

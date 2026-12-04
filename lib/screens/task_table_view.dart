@@ -37,6 +37,8 @@ class _TaskTableViewState extends State<TaskTableView> {
     super.dispose();
   }
 
+  LensPalette get palette => LensColors.of(context);
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
@@ -47,8 +49,8 @@ class _TaskTableViewState extends State<TaskTableView> {
         return Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: LensColors.border),
+            color: palette.surface,
+            border: Border.all(color: palette.border),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Scrollbar(
@@ -66,10 +68,10 @@ class _TaskTableViewState extends State<TaskTableView> {
                     _header(noteWidth),
                     Expanded(
                       child: widget.tasks.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text(
                                 '没有符合筛选条件的任务',
-                                style: TextStyle(color: LensColors.muted),
+                                style: TextStyle(color: palette.muted),
                               ),
                             )
                           : Scrollbar(
@@ -97,7 +99,7 @@ class _TaskTableViewState extends State<TaskTableView> {
   Widget _cell(
     String text,
     double width, {
-    Color color = LensColors.text,
+    Color? color,
     bool header = false,
     bool center = false,
   }) => SizedBox(
@@ -110,7 +112,7 @@ class _TaskTableViewState extends State<TaskTableView> {
         textAlign: center ? TextAlign.center : TextAlign.left,
         style: TextStyle(
           fontSize: header ? 11 : 12,
-          color: color,
+          color: color ?? palette.text,
           fontWeight: header ? FontWeight.w600 : FontWeight.normal,
         ),
       ),
@@ -119,9 +121,9 @@ class _TaskTableViewState extends State<TaskTableView> {
 
   Widget _header(double noteWidth) => Container(
     height: 42,
-    decoration: const BoxDecoration(
-      color: Color(0xFFF8F9FC),
-      border: Border(bottom: BorderSide(color: LensColors.border)),
+    decoration: BoxDecoration(
+      color: palette.surfaceVariant,
+      border: Border(bottom: BorderSide(color: palette.border)),
     ),
     child: Row(
       children: [
@@ -141,19 +143,19 @@ class _TaskTableViewState extends State<TaskTableView> {
 
   Widget _row(ProjectTask task, double noteWidth) => Material(
     color: widget.selectedId == task.id
-        ? LensColors.lavender
+        ? palette.lavender
         : task.summary
-        ? const Color(0xFFF1F3FB)
-        : Colors.white,
+        ? palette.surfaceVariant
+        : palette.surface,
     child: InkWell(
       onTap: () => widget.onSelect(task),
       child: Container(
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0xFFF2F4F9))),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: palette.rowBorder)),
         ),
         child: Row(
           children: [
-            _cell('${task.id}', 48, color: LensColors.muted, center: true),
+            _cell('${task.id}', 48, color: palette.muted, center: true),
             SizedBox(
               width: 40,
               child: Align(
@@ -163,7 +165,7 @@ class _TaskTableViewState extends State<TaskTableView> {
                       ? Icons.diamond_outlined
                       : Icons.auto_awesome_motion_outlined,
                   size: 14,
-                  color: task.milestone ? LensColors.amber : LensColors.primary,
+                  color: task.milestone ? palette.amber : palette.primary,
                 ),
               ),
             ),
@@ -184,7 +186,7 @@ class _TaskTableViewState extends State<TaskTableView> {
             _cell(
               task.predecessor.isEmpty ? '—' : task.predecessor,
               84,
-              color: LensColors.primary,
+              color: palette.primary,
             ),
             if (widget.showResources)
               SizedBox(width: 140, child: _resource(task.resource)),
@@ -199,8 +201,8 @@ class _TaskTableViewState extends State<TaskTableView> {
                       child: ProgressTrack(
                         task.progress,
                         color: task.progress == 100
-                            ? LensColors.green
-                            : LensColors.primary,
+                            ? palette.green
+                            : palette.primary,
                       ),
                     ),
                     const SizedBox(width: 7),
@@ -211,8 +213,8 @@ class _TaskTableViewState extends State<TaskTableView> {
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
                           color: task.progress == 100
-                              ? LensColors.green
-                              : LensColors.muted,
+                              ? palette.green
+                              : palette.muted,
                         ),
                       ),
                     ),
@@ -227,7 +229,7 @@ class _TaskTableViewState extends State<TaskTableView> {
                         : task.notes
                   : '',
               noteWidth,
-              color: LensColors.muted,
+              color: palette.muted,
             ),
           ],
         ),
@@ -237,24 +239,24 @@ class _TaskTableViewState extends State<TaskTableView> {
 
   Widget _resource(String name) {
     if (name.isEmpty) {
-      return const Text('—', style: TextStyle(color: LensColors.muted));
+      return Text('—', style: TextStyle(color: palette.muted));
     }
     return Row(
       children: [
         Container(
           width: 19,
           height: 19,
-          decoration: const BoxDecoration(
-            color: Color(0xFFE0E3FB),
+          decoration: BoxDecoration(
+            color: palette.lavender,
             shape: BoxShape.circle,
           ),
           alignment: Alignment.center,
           child: Text(
             name.substring(0, 1),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w600,
-              color: LensColors.primary,
+              color: palette.primary,
             ),
           ),
         ),
@@ -263,7 +265,7 @@ class _TaskTableViewState extends State<TaskTableView> {
           child: Text(
             name,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: LensColors.text),
+            style: TextStyle(fontSize: 11, color: palette.text),
           ),
         ),
         const SizedBox(width: 8),
