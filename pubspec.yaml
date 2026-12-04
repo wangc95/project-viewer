@@ -1,7 +1,7 @@
 name: project_viewer
 description: ProjectViewer — Microsoft Project 文件查看器，Flutter 欢迎页、甘特图与任务表。
 publish_to: none
-version: 0.0.4+5
+version: 0.0.5+6
 
 environment:
   sdk: '>=3.14.0 <4.0.0'

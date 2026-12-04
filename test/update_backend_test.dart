@@ -153,6 +153,29 @@ void main() {
     }
   });
 
+  test('download proxy only accepts HTTPS project release URLs', () {
+    final url = Uri.parse('https://gh-proxy.org/$releaseBase/$assetName');
+    validateUpdateUrl(url, allowProxy: true);
+    expect(() => validateUpdateUrl(url), throwsA(isA<UpdateException>()));
+    for (final url in [
+      'http://gh-proxy.org/$releaseBase/$assetName',
+      'https://user@gh-proxy.org/$releaseBase/$assetName',
+      'https://gh-proxy.org:444/$releaseBase/$assetName',
+      'https://gh-proxy.org.evil.test/$releaseBase/$assetName',
+      'https://gh-proxy.org/https://github.com/other/repo/releases/download/v1/a',
+      'https://gh-proxy.org/http://github.com/wangc95/project-viewer/releases/download/v1/a',
+      'https://gh-proxy.org/https://evil.test/package',
+      'https://gh-proxy.org/$releaseBase/$assetName#fragment',
+    ]) {
+      expect(
+        () =>
+            validateUpdateUrl(Uri.parse(url), allowProxy: true, redirect: true),
+        throwsA(isA<UpdateException>()),
+        reason: url,
+      );
+    }
+  });
+
   test('rejects traversal, absolute names and Windows path aliases', () {
     for (final name in [
       '../escape',
@@ -404,7 +427,9 @@ void main() {
             : sha256.convert(bytes).toString();
         final checksums = utf8.encode('$hash  $assetName\n');
         var shutdown = false;
+        final requestedUrls = <Uri>[];
         final client = MockClient((request) async {
+          requestedUrls.add(request.url);
           if (failure == 'timeout') {
             await Future<void>.delayed(const Duration(milliseconds: 80));
           }
@@ -458,6 +483,11 @@ void main() {
           ),
           throwsA(isA<UpdateException>()),
         );
+        expect(requestedUrls, [
+          Uri.parse('https://gh-proxy.org/$releaseBase/SHA256SUMS'),
+          if (failure != 'timeout' && failure != 'redirect')
+            Uri.parse('https://gh-proxy.org/$releaseBase/$assetName'),
+        ]);
         expect(shutdown, false);
         expect(await executable.readAsString(), 'original');
       },

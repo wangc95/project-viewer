@@ -397,10 +397,10 @@ class IoUpdateBackend implements UpdateBackend {
       return value;
     }
 
-    var uri = asset.url;
+    var uri = Uri.parse('https://gh-proxy.org/${asset.url}');
     http.StreamedResponse? response;
     for (var redirects = 0; redirects <= 5; redirects++) {
-      validateUpdateUrl(uri, redirect: redirects > 0);
+      validateUpdateUrl(uri, redirect: redirects > 0, allowProxy: true);
       final request = http.Request('GET', uri)..followRedirects = false;
       response = await _client.send(request).timeout(remaining());
       if (![301, 302, 303, 307, 308].contains(response.statusCode)) break;
@@ -494,11 +494,21 @@ void _validateRelease(UpdateRelease release) {
   }
 }
 
-void validateUpdateUrl(Uri uri, {bool redirect = false}) {
+void validateUpdateUrl(
+  Uri uri, {
+  bool redirect = false,
+  bool allowProxy = false,
+}) {
   final validGitHub =
       uri.host == 'github.com' &&
       RegExp(r'^/wangc95/project-viewer/releases/download/[^/]+/[^/]+$')
           .hasMatch(uri.path);
+  final validProxy =
+      allowProxy &&
+      uri.host == 'gh-proxy.org' &&
+      RegExp(
+        r'^/https://github.com/wangc95/project-viewer/releases/download/[^/]+/[^/]+$',
+      ).hasMatch(uri.path);
   final validCdn =
       redirect &&
       [
@@ -510,8 +520,8 @@ void validateUpdateUrl(Uri uri, {bool redirect = false}) {
       uri.userInfo.isNotEmpty ||
       uri.port != 443 ||
       uri.fragment.isNotEmpty ||
-      (!validGitHub && !validCdn)) {
-    throw const UpdateException('更新下载仅允许此项目的 HTTPS GitHub 发布资源。');
+      (!validGitHub && !validProxy && !validCdn)) {
+    throw const UpdateException('更新下载仅允许此项目的 HTTPS GitHub 发布资源或指定代理。');
   }
 }
 
