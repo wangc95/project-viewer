@@ -15,6 +15,131 @@ enum ProjectView { gantt, table }
 
 enum TaskFilter { all, active, done, pending, critical, milestones }
 
+/// Project-scoped preprocessing and the last visibility result.
+///
+/// [visibleTasks] expects an immutable collapsed set: replace the set when its
+/// contents change, so unrelated rebuilds can reuse the result in constant time.
+class TaskVisibilityCache {
+  TaskVisibilityCache(Project project)
+    : _tasks = List<ProjectTask>.unmodifiable(project.tasks) {
+    final resources = <String>{};
+    final summaries = <int>[];
+    _descendantEnds = List<int>.filled(_tasks.length, _tasks.length);
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      final names = task.resourceNames.toSet();
+      _resources.add(names);
+      resources.addAll(names);
+      _searchText.add('${task.name} ${task.resource} ${task.id}'.toLowerCase());
+      // A summary's descendants end at the first equal/lower-level task,
+      // including non-summary boundaries and irregular level jumps.
+      while (summaries.isNotEmpty &&
+          _tasks[summaries.last].level >= task.level) {
+        _descendantEnds[summaries.removeLast()] = i;
+      }
+      if (task.summary) summaries.add(i);
+    }
+    resourceOptions = List<String>.unmodifiable(resources.toList()..sort());
+  }
+
+  final List<ProjectTask> _tasks;
+  final _resources = <Set<String>>[];
+  final _searchText = <String>[];
+  late final List<int> _descendantEnds;
+  late final List<String> resourceOptions;
+  ({
+    String query,
+    TaskFilter filter,
+    String? resourceFilter,
+    bool grouped,
+    bool ascending,
+    bool milestones,
+    Set<int> collapsed,
+  })?
+  _state;
+  List<ProjectTask>? _visible;
+
+  List<ProjectTask> visibleTasks({
+    String query = '',
+    TaskFilter filter = TaskFilter.all,
+    String? resourceFilter,
+    bool grouped = true,
+    bool ascending = true,
+    bool milestones = true,
+    Set<int> collapsed = const <int>{},
+  }) {
+    final state = (
+      query: query,
+      filter: filter,
+      resourceFilter: resourceFilter,
+      grouped: grouped,
+      ascending: ascending,
+      milestones: milestones,
+      collapsed: collapsed,
+    );
+    // Exact field equality and immutable-set identity, never a hash-only key.
+    if (_state == state) return _visible!;
+    final normalizedQuery = query.trim().toLowerCase();
+    final matchingPrefix = List<int>.filled(_tasks.length + 1, 0);
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      final resources = _resources[i];
+      final matches =
+          (milestones || !task.milestone) &&
+          (resourceFilter == null ||
+              (resourceFilter.isEmpty
+                  ? resources.isEmpty
+                  : resources.contains(resourceFilter))) &&
+          _searchText[i].contains(normalizedQuery) &&
+          switch (filter) {
+            TaskFilter.all => true,
+            TaskFilter.active => task.progress > 0 && task.progress < 100,
+            TaskFilter.done => task.progress == 100,
+            TaskFilter.pending => task.progress == 0,
+            TaskFilter.critical => task.critical,
+            TaskFilter.milestones => task.milestone,
+          };
+      matchingPrefix[i + 1] = matchingPrefix[i] + (matches ? 1 : 0);
+    }
+
+    final result = <ProjectTask>[];
+    final applyCollapse =
+        grouped &&
+        query.isEmpty &&
+        filter == TaskFilter.all &&
+        resourceFilter == null;
+    int? collapsedLevel;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      if (collapsedLevel != null && task.level <= collapsedLevel) {
+        collapsedLevel = null;
+      }
+      if (applyCollapse && collapsedLevel != null) continue;
+      if (task.summary) {
+        if (!grouped) continue;
+        // Prefix counts include the summary itself and every contiguous
+        // higher-level descendant, even if that descendant is collapsed.
+        if (matchingPrefix[_descendantEnds[i]] > matchingPrefix[i]) {
+          result.add(task);
+        }
+        if (applyCollapse && collapsed.contains(task.id)) {
+          collapsedLevel = task.level;
+        }
+      } else if (matchingPrefix[i + 1] > matchingPrefix[i]) {
+        result.add(task);
+      }
+    }
+    if (!grouped) {
+      result.sort(
+        (a, b) =>
+            ascending ? a.start.compareTo(b.start) : b.start.compareTo(a.start),
+      );
+    }
+    _state = state;
+    return _visible = List<ProjectTask>.unmodifiable(result);
+  }
+}
+
 class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({
     super.key,
@@ -40,21 +165,39 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   final scaffoldKey = GlobalKey<ScaffoldState>();
   ProjectView view = ProjectView.gantt;
   TaskFilter filter = TaskFilter.all;
-  final collapsed = <int>{};
+  Set<int> collapsed = const <int>{};
   final searchController = TextEditingController();
   String query = '';
   String? resourceFilter;
-  late final resourceOptions =
-      (widget.project.tasks
-          .expand((task) => task.resourceNames)
-          .toSet()
-          .toList()
-        ..sort());
+  late TaskVisibilityCache _visibility;
+  List<String> get resourceOptions => _visibility.resourceOptions;
   bool grouped = true, ascending = true, dense = false;
   bool critical = true, baseline = false, milestones = true;
   bool showResources = true, showNotes = true;
   double zoom = 1;
   ProjectTask? selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _visibility = TaskVisibilityCache(widget.project);
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkspaceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.project, widget.project)) {
+      _visibility = TaskVisibilityCache(widget.project);
+      collapsed = const <int>{};
+      selected = null;
+      // Resource names and task IDs belong to the previous project.
+      resourceFilter = null;
+      if (scaffoldKey.currentState?.isEndDrawerOpen ?? false) {
+        scaffoldKey.currentState?.closeEndDrawer();
+      }
+    }
+  }
+
   @override
   void dispose() {
     searchController.dispose();
@@ -69,74 +212,20 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     TaskFilter.critical => '关键任务',
     TaskFilter.milestones => '里程碑',
   };
-  bool matches(ProjectTask task) {
-    if (!milestones && task.milestone) return false;
-    if (resourceFilter != null) {
-      final resources = task.resourceNames;
-      if (resourceFilter!.isEmpty
-          ? resources.isNotEmpty
-          : !resources.contains(resourceFilter)) {
-        return false;
-      }
-    }
-    if (!'${task.name} ${task.resource} ${task.id}'.toLowerCase().contains(
-      query.trim().toLowerCase(),
-    )) {
-      return false;
-    }
-    return switch (filter) {
-      TaskFilter.all => true,
-      TaskFilter.active => task.progress > 0 && task.progress < 100,
-      TaskFilter.done => task.progress == 100,
-      TaskFilter.pending => task.progress == 0,
-      TaskFilter.critical => task.critical,
-      TaskFilter.milestones => task.milestone,
-    };
-  }
-
-  List<ProjectTask> get visibleTasks {
-    final tasks = widget.project.tasks;
-    final result = <ProjectTask>[];
-    int? collapsedLevel;
-    for (var i = 0; i < tasks.length; i++) {
-      final task = tasks[i];
-      if (collapsedLevel != null && task.level <= collapsedLevel) {
-        collapsedLevel = null;
-      }
-      if (collapsedLevel != null &&
-          grouped &&
-          query.isEmpty &&
-          filter == TaskFilter.all &&
-          resourceFilter == null) {
-        continue;
-      }
-      if (task.summary) {
-        if (!grouped) continue;
-        final children = <ProjectTask>[];
-        for (
-          var j = i + 1;
-          j < tasks.length && tasks[j].level > task.level;
-          j++
-        ) {
-          children.add(tasks[j]);
-        }
-        if (matches(task) || children.any(matches)) result.add(task);
-        if (collapsed.contains(task.id)) collapsedLevel = task.level;
-      } else if (matches(task)) {
-        result.add(task);
-      }
-    }
-    if (!grouped) {
-      result.sort(
-        (a, b) =>
-            ascending ? a.start.compareTo(b.start) : b.start.compareTo(a.start),
-      );
-    }
-    return result;
-  }
+  List<ProjectTask> get visibleTasks => _visibility.visibleTasks(
+    query: query,
+    filter: filter,
+    resourceFilter: resourceFilter,
+    grouped: grouped,
+    ascending: ascending,
+    milestones: milestones,
+    collapsed: collapsed,
+  );
 
   void toggle(ProjectTask task) => setState(() {
-    if (!collapsed.add(task.id)) collapsed.remove(task.id);
+    final next = {...collapsed};
+    if (!next.add(task.id)) next.remove(task.id);
+    collapsed = Set<int>.unmodifiable(next);
   });
   void select(ProjectTask task) {
     setState(() => selected = task);
@@ -504,13 +593,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 ? Icons.unfold_less_rounded
                 : Icons.unfold_more_rounded,
             onPressed: () => setState(() {
-              if (collapsed.isEmpty) {
-                collapsed.addAll(
-                  widget.project.tasks.where((t) => t.summary).map((t) => t.id),
-                );
-              } else {
-                collapsed.clear();
-              }
+              collapsed = collapsed.isEmpty
+                  ? Set<int>.unmodifiable(
+                      widget.project.tasks
+                          .where((task) => task.summary)
+                          .map((task) => task.id),
+                    )
+                  : const <int>{};
             }),
           ),
         ),

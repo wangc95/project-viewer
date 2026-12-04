@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:project_viewer/models/project.dart';
@@ -62,15 +63,133 @@ void main() {
   Future<void> choose(WidgetTester tester, String name) async {
     await tester.tap(find.byType(ResourceFilterHeader));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.ancestor(
-        of: find.text(name),
-        matching: find.byType(CheckedPopupMenuItem<int>),
-      ),
-    );
+    await tester.tap(find.text(name));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets('resource search is local, clearable and cancellable', (
+    tester,
+  ) async {
+    await openWorkspace(tester);
+    await tester.tap(find.byType(ResourceFilterHeader));
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(TextField, '搜索资源名称');
+    await tester.enterText(search, ' 王 ');
+    await tester.pump();
+    expect(find.text('王磊'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ListView), matching: find.text('李娜')),
+      findsNothing,
+    );
+    expect(visibleIds(tester), [1, 2, 3, 4, 5]);
+    await tester.enterText(search, '不存在的资源');
+    await tester.pump();
+    expect(find.text('没有匹配的资源'), findsOneWidget);
+    expect(find.text('全部资源'), findsOneWidget);
+    await tester.tap(find.byTooltip('清空资源搜索'));
+    await tester.pump();
+    expect(
+      find.descendant(of: find.byType(ListView), matching: find.text('李娜')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('搜索资源名称'), findsNothing);
+    expect(visibleIds(tester), [1, 2, 3, 4, 5]);
+
+    await tester.tap(find.byType(ResourceFilterHeader));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '王');
+    await tester.pump();
+    await tester.tap(find.text('王磊'));
+    await tester.pumpAndSettle();
+    expect(visibleIds(tester), [1, 3]);
+    await tester.tap(find.byType(ResourceFilterHeader));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(1400, 900));
+    await tester.pumpAndSettle();
+    expect(find.text('搜索资源名称'), findsNothing);
+    expect(visibleIds(tester), [1, 3]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'large resource lists build lazily and search case-insensitively',
+    (tester) async {
+      String? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lensTheme(brightness: Brightness.dark),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topRight,
+              child: ResourceFilterHeader(
+                label: '资源',
+                width: 104,
+                resources: List.generate(10000, (index) => 'Resource $index'),
+                value: null,
+                onChanged: (value) => selected = value,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(ResourceFilterHeader));
+      await tester.pumpAndSettle();
+      expect(find.text('Resource 9999'), findsNothing);
+      expect(find.byType(Text).evaluate().length, lessThan(30));
+      final list = find.byType(ListView);
+      final before = tester.getSize(list);
+      await tester.enterText(find.byType(TextField), 'resource 9999');
+      await tester.pump();
+      expect(find.text('Resource 9999'), findsOneWidget);
+      expect(tester.getSize(list), before);
+      await tester.tap(find.text('Resource 9999'));
+      await tester.pumpAndSettle();
+      expect(selected, 'Resource 9999');
+      expect(find.byType(TextField), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('popup stays inside narrow screens with the keyboard open', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lensTheme(),
+        home: Scaffold(
+          resizeToAvoidBottomInset: false,
+          body: Align(
+            alignment: Alignment.bottomRight,
+            child: ResourceFilterHeader(
+              label: '资源',
+              width: 104,
+              resources: const ['王磊'],
+              value: null,
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(ResourceFilterHeader));
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(find.byType(ListView));
+    expect(bounds.right, lessThanOrEqualTo(382));
+    expect(bounds.bottom, lessThanOrEqualTo(544));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('关闭资源筛选'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+  });
 
   test('resource names are trimmed, split and deduplicated', () {
     expect(task(1, ' 李娜 、王磊、李娜、、 ').resourceNames, ['李娜', '王磊']);
