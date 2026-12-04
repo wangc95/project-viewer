@@ -212,6 +212,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             onChanged: (value) => setState(() => query = value),
           ),
           const SizedBox(width: 12),
+          ThemeToggleButton(
+            mode: widget.themeMode,
+            onPressed: widget.onCycleTheme,
+          ),
+          const SizedBox(width: 8),
           Tooltip(
             message: '关于 ProjectViewer',
             child: LensButton(
@@ -223,11 +228,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 'ProjectViewer $_versionLabel\nMicrosoft Project 文件查看器\n\n桌面版支持本地 MPP / MPT / XML 导入、甘特图和任务表查看。文件始终保留在你的设备中。',
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          ThemeToggleButton(
-            mode: widget.themeMode,
-            onPressed: widget.onCycleTheme,
           ),
           if (widget.showWindowControls) ...[
             const SizedBox(width: 12),

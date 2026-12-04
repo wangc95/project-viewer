@@ -14,6 +14,7 @@ DefaultDirName={autopf}\ProjectViewer
 DefaultGroupName=ProjectViewer
 UninstallDisplayName=ProjectViewer
 UninstallDisplayIcon={app}\projectviewer.exe
+SetupIconFile={#RepoRoot}\windows\runner\resources\app_icon.ico
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
