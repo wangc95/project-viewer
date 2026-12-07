@@ -337,6 +337,50 @@ class _ColumnFilterPopupState extends State<_ColumnFilterPopup> {
         : null;
   }
 
+  Future<void> _pickDateRange() async {
+    final lower = _date(_lower.text.trim());
+    final upper = _date(_upper.text.trim());
+    final start = lower ?? upper;
+    final end = upper ?? lower;
+    final initialRange = start == null || end == null
+        ? null
+        : DateTimeRange(
+            start: start.isAfter(end) ? end : start,
+            end: start.isAfter(end) ? start : end,
+          );
+    FocusScope.of(context).unfocus();
+    final range = await showDateRangePicker(
+      context: context,
+      initialDateRange: initialRange,
+      firstDate: DateTime(1),
+      lastDate: DateTime(9999, 12, 31),
+      helpText: '选择日期范围',
+      cancelText: '取消',
+      confirmText: '确定',
+      saveText: '确定',
+      fieldStartLabelText: '起始日期',
+      fieldEndLabelText: '结束日期',
+      errorFormatText: '请输入有效日期。',
+      errorInvalidText: '请输入有效日期。',
+      errorInvalidRangeText: '起始日期不能晚于结束日期。',
+      barrierLabel: '关闭日期范围选择',
+      builder: (context, child) => SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
+            child: child,
+          ),
+        ),
+      ),
+    );
+    if (!mounted || range == null) return;
+    setState(() {
+      _lower.text = columnDate(range.start);
+      _upper.text = columnDate(range.end);
+      _error = null;
+    });
+  }
+
   num? _number(String value) {
     if (_isId) {
       if (!RegExp(r'^\d+$').hasMatch(value)) return null;
@@ -514,6 +558,14 @@ class _ColumnFilterPopupState extends State<_ColumnFilterPopup> {
                       const SizedBox(height: 12),
                       if (_needsValue)
                         if (_operator == ColumnFilterOperator.range) ...[
+                          if (_isDate) ...[
+                            LensButton(
+                              '选择日期范围',
+                              icon: Icons.date_range_rounded,
+                              onPressed: _pickDateRange,
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           _input(_lower, _isDate ? '起始日期' : '下限', rangeHint),
                           const SizedBox(height: 12),
                           _input(_upper, _isDate ? '结束日期' : '上限', rangeHint),

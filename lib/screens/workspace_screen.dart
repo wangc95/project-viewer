@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
@@ -937,13 +938,34 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    task.name,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      height: 1.5,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          task.name,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            height: 1.5,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制任务名称',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: task.name),
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('任务名称已复制')),
+                          );
+                        },
+                        icon: const Icon(Icons.content_copy_rounded, size: 18),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 24),
                   Row(

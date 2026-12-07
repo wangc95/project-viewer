@@ -163,6 +163,162 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final column in [TaskColumn.start, TaskColumn.finish]) {
+    testWidgets('${column.name} calendar range fills a draft before applying', (
+      tester,
+    ) async {
+      final changes = <ColumnFilter?>[];
+      await mountHeader(
+        tester,
+        column: column,
+        width: 120,
+        filter: const ColumnFilter(
+          operator: ColumnFilterOperator.range,
+          lower: '2026-03-02',
+          upper: '2026-03-04',
+        ),
+        onFilterChanged: changes.add,
+      );
+      await openFilter(tester);
+      await tester.tap(find.text('选择日期范围'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog))
+            .initialDateRange,
+        DateTimeRange(start: DateTime(2026, 3, 2), end: DateTime(2026, 3, 4)),
+      );
+      await tester.tap(find.text('10').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('14').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('filter-lower')))
+            .controller!
+            .text,
+        '2026-03-10',
+      );
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('filter-upper')))
+            .controller!
+            .text,
+        '2026-03-14',
+      );
+      await tester.tap(find.text('选择日期范围'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog))
+            .initialDateRange,
+        DateTimeRange(start: DateTime(2026, 3, 10), end: DateTime(2026, 3, 14)),
+      );
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(changes, [
+        const ColumnFilter(
+          operator: ColumnFilterOperator.range,
+          lower: '2026-03-10',
+          upper: '2026-03-14',
+        ),
+      ]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'calendar cancellation preserves open, invalid and reversed drafts',
+    (tester) async {
+      final changes = <ColumnFilter?>[];
+      await mountHeader(
+        tester,
+        column: TaskColumn.start,
+        onFilterChanged: changes.add,
+      );
+      await openFilter(tester);
+      for (final bounds in [
+        ('', ''),
+        ('2026-03-02', ''),
+        ('', '2026-03-04'),
+        ('2026-02-30', 'bad-date'),
+        ('2026-03-04', '2026-03-02'),
+      ]) {
+        await tester.enterText(
+          find.byKey(const ValueKey('filter-lower')),
+          bounds.$1,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('filter-upper')),
+          bounds.$2,
+        );
+        await tester.tap(find.text('选择日期范围'));
+        await tester.pumpAndSettle();
+        expect(find.byType(DateRangePickerDialog), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const ValueKey('filter-lower')))
+              .controller!
+              .text,
+          bounds.$1,
+        );
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const ValueKey('filter-upper')))
+              .controller!
+              .text,
+          bounds.$2,
+        );
+        expect(changes, isEmpty);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'calendar fits a narrow window and clears old validation errors',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mountHeader(
+        tester,
+        column: TaskColumn.finish,
+        onFilterChanged: (_) {},
+      );
+      await openFilter(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('filter-lower')),
+        '2026-03-04',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('filter-upper')),
+        '2026-03-02',
+      );
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(find.text('范围起始日期不能晚于结束日期。'), findsOneWidget);
+      await tester.tap(find.text('选择日期范围'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(DateRangePickerDialog)).width,
+        lessThanOrEqualTo(390),
+      );
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.text('范围起始日期不能晚于结束日期。'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('progress bounds stay between zero and one hundred', (
     tester,
   ) async {
