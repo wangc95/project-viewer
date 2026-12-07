@@ -18,6 +18,8 @@ Future<void> mountHeader(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('en', 'US'), Locale('zh', 'CN')],
       theme: lensTheme(),
       home: Scaffold(
         resizeToAvoidBottomInset: false,
