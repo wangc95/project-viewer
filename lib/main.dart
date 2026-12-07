@@ -55,6 +55,8 @@ class _ProjectViewerAppState extends State<ProjectViewerApp> {
     theme: _lightTheme,
     darkTheme: _darkTheme,
     themeMode: themeMode,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('en', 'US'), Locale('zh', 'CN')],
     builder: (context, child) => WindowFrame(child: child!),
     home: ProjectHome(
       initialPaths: widget.initialPaths,

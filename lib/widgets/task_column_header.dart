@@ -351,6 +351,7 @@ class _ColumnFilterPopupState extends State<_ColumnFilterPopup> {
     FocusScope.of(context).unfocus();
     final range = await showDateRangePicker(
       context: context,
+      locale: const Locale('zh', 'CN'),
       initialDateRange: initialRange,
       firstDate: DateTime(1),
       lastDate: DateTime(9999, 12, 31),
