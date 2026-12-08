@@ -73,7 +73,12 @@ class GitHubUpdateService implements UpdateService {
       if (data is! Map<String, dynamic>) {
         throw const UpdateException('GitHub 返回的更新信息无效。');
       }
-      return parseRelease(data, currentVersion, await _backend.target());
+      return parseRelease(
+        data,
+        currentVersion,
+        await _backend.target(),
+        macosArchitecture: await _backend.macosArchitecture(),
+      );
     } on UpdateException {
       rethrow;
     } on TimeoutException {
@@ -88,8 +93,9 @@ class GitHubUpdateService implements UpdateService {
   static UpdateRelease? parseRelease(
     Map<String, dynamic> data,
     String currentVersion,
-    UpdateTarget target,
-  ) {
+    UpdateTarget target, {
+    String? macosArchitecture,
+  }) {
     if (data['draft'] == true || data['prerelease'] == true) return null;
     final tag = data['tag_name'];
     if (tag is! String) {
@@ -128,6 +134,10 @@ class GitHubUpdateService implements UpdateService {
       UpdateTarget.windowsPortable => (
         'ProjectViewer-$version-windows-x64-portable.zip',
         'SHA256SUMS-windows-x64.txt',
+      ),
+      UpdateTarget.macosPortable || UpdateTarget.macosApplications => (
+        'ProjectViewer-$version-macos-${_macosArch(macosArchitecture)}.dmg',
+        'SHA256SUMS-macos-${_macosArch(macosArchitecture)}.txt',
       ),
       UpdateTarget.unsupported => throw const UpdateException('不支持的更新平台。'),
     };
@@ -195,6 +205,14 @@ class GitHubUpdateService implements UpdateService {
     _backend.dispose();
   }
 }
+
+/// Package names use the release asset spelling, not the machine's uname
+/// value: macOS reports arm64/x86_64 while the asset suffix is arm64/x64.
+String _macosArch(String? architecture) => switch (architecture) {
+  'arm64' => 'arm64',
+  'x86_64' => 'x64',
+  _ => throw const UpdateException('无法确定 macOS 处理器架构，请手动下载安装包。'),
+};
 
 class UpdateController extends ChangeNotifier {
   UpdateController({UpdateService? service})

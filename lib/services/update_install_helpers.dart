@@ -236,3 +236,137 @@ try {
   exit 0
 } catch { exit 1 }
 ''';
+
+/// Replaces a macOS `.app` bundle after the running process exits.
+///
+/// macOS has no /proc, so the parent process is watched with `kill -0` until it
+/// exits. Swapping is a directory rename inside one filesystem, which keeps the
+/// operation atomic; an unprivileged bundle moves directly, while a bundle under
+/// /Applications is replaced through a single `osascript` authorization prompt.
+/// All paths arrive as arguments so no bundle name can inject shell syntax.
+const macosUpdateHelper = r'''#!/bin/bash
+set -u
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+mode=$1; parent=$2; work=$3; app=$4; candidate=$5; backup=$6
+result="$work/result.txt"
+committed=0
+
+save_result() {
+  printf '%s\n' "$1" > "$result.tmp" && mv -f "$result.tmp" "$result"
+}
+fail() { save_result "$1"; exit 1; }
+
+launch() {
+  # Launch by explicit path rather than bundle identifier: `open -a` resolves
+  # through LaunchServices, which can still point at the copy just replaced.
+  # The previous process has already exited, so no -n (new instance) is needed.
+  # The helper runs as the invoking user, so no elevation is required.
+  /usr/bin/open "$app" >> "$work/relaunch.log" 2>&1
+}
+
+# Refuse a bundle that is a symlink so a swap can never leave the install path
+# pointing outside its own directory. The staged bundle may live in the user's
+# private work directory (privileged mode) or beside the target (portable).
+[[ "$work" = /* && "$app" = /* && -d "$app" && ! -L "$app" ]] || fail '更新目录无效；原应用未改动。'
+[[ "$candidate" = /* && -d "$candidate" && ! -L "$candidate" ]] || fail '更新暂存目录无效；原应用未改动。'
+bundle_name=${app##*/}; exe_name=${bundle_name%.app}
+[[ -x "$candidate/Contents/MacOS/$exe_name" ]] || fail '更新包缺少可执行文件。'
+[[ ! -e "$backup" && ! -L "$backup" ]] || fail '备份目录已被占用，更新已取消。'
+invoker=$(/usr/bin/stat -f %Su "/dev/console" 2>/dev/null)
+[[ -n "$invoker" ]] || invoker="$USER"
+
+if [[ "$mode" == privileged ]]; then
+  printf ready > "$work/ready"
+  for ((i=0; i<60; i++)); do
+    [[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+    [[ -f "$work/commit" ]] && { committed=1; break; }
+    sleep 0.5
+  done
+  [[ "$committed" == 1 ]] || fail '更新交接超时；原应用未改动。'
+  for ((i=0; i<600; i++)); do
+    kill -0 "$parent" 2>/dev/null || break
+    [[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+    sleep 0.5
+  done
+  kill -0 "$parent" 2>/dev/null && fail '应用未能退出，更新已取消；请关闭所有应用窗口后重试。'
+  [[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+  # One authorization covers backup, copy and rollback. The staged bundle and
+  # the backup live in the user's writable work directory; only the final
+  # replacement inside /Applications needs root. ditto preserves symlinks.
+  /usr/bin/osascript - "$app" "$candidate" "$backup" "$invoker" <<'APPLESCRIPT' > "$work/privileged.log" 2>&1
+on run argv
+  set appPath to item 1 of argv
+  set candidatePath to item 2 of argv
+  set backupPath to item 3 of argv
+  set invoker to item 4 of argv
+  set script to "set -u" & linefeed
+  set script to script & "app=" & quoted form of appPath & linefeed
+  set script to script & "candidate=" & quoted form of candidatePath & linefeed
+  set script to script & "backup=" & quoted form of backupPath & linefeed
+  -- Back up the current bundle next to the staged copy before replacing it.
+  set script to script & "/usr/bin/ditto \"$app\" \"$backup\" || exit 20" & linefeed
+  -- Replace in place: remove the old tree, then copy the verified bundle in.
+  set script to script & "/bin/rm -rf \"$app\" || exit 20" & linefeed
+  set script to script & "/usr/bin/ditto \"$candidate\" \"$app\" || { /bin/rm -rf \"$app\"; /usr/bin/ditto \"$backup\" \"$app\"; exit 21; }" & linefeed
+  set script to script & "/usr/sbin/chown -R " & quoted form of invoker & " \"$app\" || exit 22" & linefeed
+  set script to script & "exit 0" & linefeed
+  do shell script script with administrator privileges
+end run
+APPLESCRIPT
+  code=$?
+  if [[ "$code" == 0 ]]; then
+    if launch; then
+      save_result "更新安装完成。原应用已备份到：$backup"
+    else
+      save_result "更新已安装，但新版本无法启动。原应用备份：$backup"
+      exit 1
+    fi
+  elif [[ "$code" == 21 ]]; then
+    save_result '新版本替换失败，已恢复原应用。'
+    launch || true
+    exit 1
+  else
+    save_result '安装未完成，管理员授权可能已取消。原应用未改动。'
+    launch || true
+    exit 1
+  fi
+  exit 0
+fi
+
+printf ready > "$work/ready"
+for ((i=0; i<60; i++)); do
+  [[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+  [[ -f "$work/commit" ]] && { committed=1; break; }
+  sleep 0.5
+done
+[[ "$committed" == 1 ]] || fail '更新交接超时；原应用未改动。'
+for ((i=0; i<600; i++)); do
+  kill -0 "$parent" 2>/dev/null || break
+  [[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+  sleep 0.5
+done
+kill -0 "$parent" 2>/dev/null && fail '应用未能退出，更新已取消；请关闭所有应用窗口后重试。'
+[[ -f "$work/cancel" ]] && fail '更新已取消；原应用未改动。'
+[[ -d "$app" && ! -L "$app" && ! -e "$backup" && ! -L "$backup" ]] || fail '安装目录已改变，更新已取消。'
+/bin/mv -f "$app" "$backup" || fail '无法备份原应用，更新已取消。'
+if ! /bin/mv -f "$candidate" "$app"; then
+  [[ ! -e "$app" ]] && /bin/mv -f "$backup" "$app"
+  save_result "更新失败，已尝试恢复原应用。备份：$backup"
+  launch || true
+  exit 1
+fi
+if launch; then
+  save_result "更新安装完成。原应用备份在：$backup"
+else
+  # Keep the failed bundle and restore the previous one; never merge trees.
+  /bin/mv -f "$app" "$candidate" 2>/dev/null
+  if [[ ! -e "$app" ]] && /bin/mv -f "$backup" "$app"; then
+    save_result '新版本无法启动，已回滚到原应用。'
+    launch || true
+  else
+    save_result "新版本无法启动且自动回滚失败。请从备份恢复：$backup"
+  fi
+  exit 1
+fi
+''';
+

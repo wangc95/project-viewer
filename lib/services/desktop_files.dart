@@ -5,10 +5,16 @@ import 'package:flutter/services.dart';
 class DesktopFiles {
   static const channel = MethodChannel('projectviewer/files');
 
+  /// Runners that implement the native file channel.
+  static bool get _native =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+
   Future<List<String>> listen(
     Future<void> Function(List<String>) onOpen,
   ) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) {
+    if (!_native) {
       return const [];
     }
     channel.setMethodCallHandler((call) async {
@@ -26,7 +32,7 @@ class DesktopFiles {
   }
 
   void dispose() {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+    if (_native) {
       channel.setMethodCallHandler(null);
     }
   }

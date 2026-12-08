@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'update_archive.dart';
 import 'update_install_helpers.dart';
+import 'update_macos.dart';
 import 'update_models.dart';
 
 UpdateBackend createUpdateBackend() => IoUpdateBackend();
@@ -51,16 +52,29 @@ class IoUpdateBackend implements UpdateBackend {
   }
 
   @override
-  bool get supported => Platform.isLinux || Platform.isWindows;
+  bool get supported => Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
   @override
   Future<String> currentVersion() async =>
       (await PackageInfo.fromPlatform()).version;
 
   @override
+  Future<String?> macosArchitecture() async {
+    if (!Platform.isMacOS) return null;
+    final result = await Process.run('/usr/bin/uname', ['-m']);
+    if (result.exitCode != 0) return null;
+    final arch = '${result.stdout}'.trim();
+    // Report the values the release assets use: arm64 and x86_64.
+    return arch == 'arm64' || arch == 'x86_64' ? arch : null;
+  }
+
+  @override
   Future<UpdateTarget> target() async {
     if (!supported) return UpdateTarget.unsupported;
     final executable = File(_executable);
+    if (Platform.isMacOS) {
+      return _macosTarget(executable);
+    }
     if (p.basename(executable.path) !=
         (Platform.isWindows ? 'projectviewer.exe' : 'projectviewer')) {
       return UpdateTarget.unsupported;
@@ -99,6 +113,126 @@ class IoUpdateBackend implements UpdateBackend {
     return await File(p.join(root.path, 'unins000.exe')).exists()
         ? UpdateTarget.windowsInstaller
         : UpdateTarget.windowsPortable;
+  }
+
+  /// A macOS install is updatable only when the bundle keeps the release name
+  /// and layout, and only for the two shipped CPU architectures. System paths
+  /// outside /Applications and writable locations use different privilege
+  /// paths but the same signed asset.
+  Future<UpdateTarget> _macosTarget(File executable) async {
+    if (await macosArchitecture() == null) return UpdateTarget.unsupported;
+    // Contents/MacOS/<exe> -> the .app directory.
+    final app = executable.parent.parent.parent;
+    if (p.basename(app.path) != 'ProjectViewer.app') {
+      return UpdateTarget.unsupported;
+    }
+    // Refuse bundles moved into system-owned trees: replacing those would
+    // shadow a package-managed install the user cannot see.
+    final resolved = await app.resolveSymbolicLinks();
+    if (!resolved.endsWith('/ProjectViewer.app')) {
+      return UpdateTarget.unsupported;
+    }
+    if (resolved.startsWith('/System/') || resolved.startsWith('/usr/')) {
+      return UpdateTarget.unsupported;
+    }
+    final tools = _macos(executable.path);
+    return await tools.isUserWritable
+        ? UpdateTarget.macosPortable
+        : UpdateTarget.macosApplications;
+  }
+
+  MacosUpdateTools _macos(String executablePath) =>
+      MacosUpdateTools(executable: executablePath);
+
+  /// Stage the signed bundle from the downloaded image and hand off to the
+  /// helper, which swaps it after this process exits.
+  Future<void> _installMacos(
+    UpdateRelease release,
+    File dmg,
+    Directory work,
+    void Function() onInstalling,
+  ) async {
+    final tools = _macos(_executable);
+    final app = tools.bundle;
+    // A symlinked bundle cannot be swapped atomically and would leave the
+    // updated copy somewhere the user does not see.
+    if (await app.resolveSymbolicLinks() !=
+        p.normalize(p.absolute(app.path))) {
+      throw const UpdateException('应用安装路径包含符号链接，请使用真实目录手动安装更新。');
+    }
+    final staged = Directory(p.join(work.path, 'stage'));
+    await tools.withMountedDmg(dmg, (mountPoint) async {
+      await tools.copyBundleFromMount(mountPoint, staged);
+    });
+    await tools.verifyBundle(staged);
+    // The verified bundle is staged inside the private work directory, which is
+    // writable by this user. A privileged install copies it into place under
+    // /Applications, where only the helper can write; an unprivileged install
+    // renames it to a sibling of the target so the swap stays atomic.
+    final privileged = release.target == UpdateTarget.macosApplications;
+    final candidate = privileged
+        ? staged
+        : Directory(
+            p.join(
+              app.parent.path,
+              '.projectviewer-update-${p.basename(work.path)}.app',
+            ),
+          );
+    if (!privileged) {
+      if (await candidate.exists()) await candidate.delete(recursive: true);
+      final move = await Process.run('/bin/mv', [
+        staged.path,
+        candidate.path,
+      ], runInShell: false);
+      if (move.exitCode != 0) {
+        throw const UpdateException('无法暂存更新应用，请检查磁盘空间。');
+      }
+    }
+    // Backups live beside the private work directory for both modes, so a
+    // privileged failure never needs a second authorization prompt to restore.
+    final backup = Directory(p.join(work.path, 'backup.app'));
+    _ensureActive();
+    final helper = File(p.join(work.path, 'install.sh'));
+    await helper.writeAsString(macosUpdateHelper, flush: true);
+    await _chmod(helper.path, '700');
+    final mode = release.target == UpdateTarget.macosApplications
+        ? 'privileged'
+        : 'portable';
+    final child = await Process.start(
+      '/bin/bash',
+      [
+        helper.path,
+        mode,
+        '$_parentPid',
+        work.path,
+        app.path,
+        candidate.path,
+        backup.path,
+      ],
+      mode: ProcessStartMode.detached,
+      workingDirectory: work.path,
+    );
+    await File(
+      p.join(work.path, 'helper-pid'),
+    ).writeAsString('${child.pid}', flush: true);
+    final deadline = DateTime.now().add(helperTimeout);
+    while (!await File(p.join(work.path, 'ready')).exists()) {
+      _ensureActive();
+      final failure = File(p.join(work.path, 'result.txt'));
+      if (await failure.exists()) {
+        throw UpdateException((await failure.readAsString()).trim());
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        throw const UpdateException('安装助手未能准备就绪，应用将保持打开。请手动安装或重试。');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    _ensureActive();
+    onInstalling();
+    await File(
+      p.join(work.path, 'commit'),
+    ).writeAsString('commit', flush: true);
+    await _shutdown();
   }
 
   Future<Directory> _updatesDirectory() async {
@@ -171,6 +305,11 @@ class IoUpdateBackend implements UpdateBackend {
         throw const UpdateException('更新文件 SHA256 校验失败，已拒绝安装。请重新下载。');
       }
       _ensureActive();
+      if (Platform.isMacOS) {
+        await _installMacos(release, payload, work, onInstalling);
+        handedOff = true;
+        return;
+      }
       final app = File(_executable).parent;
       if (await app.resolveSymbolicLinks() !=
           p.normalize(p.absolute(app.path))) {
@@ -466,6 +605,18 @@ void _validateRelease(UpdateRelease release) {
       .hasMatch(release.version)) {
     throw const UpdateException('更新版本号无效。');
   }
+  // Both macOS targets consume the same architecture-specific disk image, so
+  // the architecture is read back from the asset the release selected.
+  String? macosArch;
+  if (release.target == UpdateTarget.macosPortable ||
+      release.target == UpdateTarget.macosApplications) {
+    macosArch = RegExp(
+      r'^ProjectViewer-[0-9A-Za-z.+-]+-macos-(arm64|x64)\.dmg$',
+    ).firstMatch(release.asset.name)?.group(1);
+    if (macosArch == null) {
+      throw const UpdateException('macOS 更新包名称无效。');
+    }
+  }
   final expected = switch (release.target) {
     UpdateTarget.linuxDeb => 'projectviewer_${release.version}_amd64.deb',
     UpdateTarget.linuxPortable =>
@@ -474,13 +625,18 @@ void _validateRelease(UpdateRelease release) {
       'ProjectViewer-${release.version}-windows-x64-setup.exe',
     UpdateTarget.windowsPortable =>
       'ProjectViewer-${release.version}-windows-x64-portable.zip',
+    UpdateTarget.macosPortable || UpdateTarget.macosApplications =>
+      'ProjectViewer-${release.version}-macos-$macosArch.dmg',
     UpdateTarget.unsupported => '',
   };
-  final checksum =
-      release.target == UpdateTarget.linuxDeb ||
-          release.target == UpdateTarget.linuxPortable
-      ? 'SHA256SUMS'
-      : 'SHA256SUMS-windows-x64.txt';
+  final checksum = switch (release.target) {
+    UpdateTarget.linuxDeb || UpdateTarget.linuxPortable => 'SHA256SUMS',
+    UpdateTarget.windowsInstaller || UpdateTarget.windowsPortable =>
+      'SHA256SUMS-windows-x64.txt',
+    UpdateTarget.macosPortable || UpdateTarget.macosApplications =>
+      'SHA256SUMS-macos-$macosArch.txt',
+    UpdateTarget.unsupported => '',
+  };
   if (expected.isEmpty ||
       release.asset.name != expected ||
       release.checksumAsset.name != checksum) {
@@ -538,6 +694,11 @@ String parseUpdateChecksum(String text, String assetName) {
 }
 
 Future<void> _chmod(String path, String mode) async {
-  final result = await Process.run('/bin/chmod', [mode, '--', path]);
+  // BSD chmod (macOS) rejects the GNU `--` end-of-options marker.
+  final result = await Process.run('/bin/chmod', [
+    mode,
+    if (!Platform.isMacOS) '--',
+    path,
+  ], runInShell: false);
   if (result.exitCode != 0) throw const UpdateException('无法设置更新目录权限。');
 }

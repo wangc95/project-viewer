@@ -12,8 +12,12 @@ Map<String, Object?> releaseData({String version = '0.0.10'}) {
     'ProjectViewer-$version-linux-x64.tar.gz',
     'ProjectViewer-$version-windows-x64-setup.exe',
     'ProjectViewer-$version-windows-x64-portable.zip',
+    'ProjectViewer-$version-macos-x64.dmg',
+    'ProjectViewer-$version-macos-arm64.dmg',
     'SHA256SUMS',
     'SHA256SUMS-windows-x64.txt',
+    'SHA256SUMS-macos-x64.txt',
+    'SHA256SUMS-macos-arm64.txt',
   ];
   return {
     'tag_name': 'v$version',
@@ -34,10 +38,13 @@ Map<String, Object?> releaseData({String version = '0.0.10'}) {
 class FakeBackend implements UpdateBackend {
   @override
   bool supported = true;
+  String? macosArch = 'arm64';
   @override
   Future<String> currentVersion() async => '0.0.3';
   @override
   Future<UpdateTarget> target() async => UpdateTarget.linuxPortable;
+  @override
+  Future<String?> macosArchitecture() async => macosArch;
   @override
   Future<String?> takeInstallResult() async => null;
   @override
@@ -104,7 +111,7 @@ class FakeService implements UpdateService {
 
 void main() {
   group('GitHub release selection', () {
-    test('matches all four package modes and compares numeric versions', () {
+    test('matches every package mode and compares numeric versions', () {
       final expected = {
         UpdateTarget.linuxDeb: 'projectviewer_0.0.10_amd64.deb',
         UpdateTarget.linuxPortable: 'ProjectViewer-0.0.10-linux-x64.tar.gz',
@@ -112,22 +119,28 @@ void main() {
             'ProjectViewer-0.0.10-windows-x64-setup.exe',
         UpdateTarget.windowsPortable:
             'ProjectViewer-0.0.10-windows-x64-portable.zip',
+        UpdateTarget.macosPortable: 'ProjectViewer-0.0.10-macos-arm64.dmg',
+        UpdateTarget.macosApplications: 'ProjectViewer-0.0.10-macos-arm64.dmg',
       };
       for (final entry in expected.entries) {
         final release = GitHubUpdateService.parseRelease(
           releaseData(),
           '0.0.9',
           entry.key,
+          macosArchitecture: 'arm64',
         )!;
         expect(release.version, '0.0.10');
         expect(release.asset.name, entry.value);
         expect(release.target, entry.key);
         expect(
           release.checksumAsset.name,
-          entry.key == UpdateTarget.windowsInstaller ||
-                  entry.key == UpdateTarget.windowsPortable
-              ? 'SHA256SUMS-windows-x64.txt'
-              : 'SHA256SUMS',
+          switch (entry.key) {
+            UpdateTarget.windowsInstaller ||
+            UpdateTarget.windowsPortable => 'SHA256SUMS-windows-x64.txt',
+            UpdateTarget.macosPortable ||
+            UpdateTarget.macosApplications => 'SHA256SUMS-macos-arm64.txt',
+            _ => 'SHA256SUMS',
+          },
         );
       }
     });
@@ -208,6 +221,65 @@ void main() {
         );
       },
     );
+
+    test('selects the macOS image matching the running CPU', () {
+      for (final entry in {
+        'arm64': UpdateTarget.macosPortable,
+        'x86_64': UpdateTarget.macosApplications,
+      }.entries) {
+        final release = GitHubUpdateService.parseRelease(
+          releaseData(),
+          '0.0.9',
+          entry.value,
+          macosArchitecture: entry.key,
+        )!;
+        final suffix = entry.key == 'arm64' ? 'arm64' : 'x64';
+        expect(release.asset.name, 'ProjectViewer-0.0.10-macos-$suffix.dmg');
+        expect(
+          release.checksumAsset.name,
+          'SHA256SUMS-macos-$suffix.txt',
+        );
+      }
+    });
+
+    test('refuses macOS updates without a known CPU architecture', () {
+      expect(
+        () => GitHubUpdateService.parseRelease(
+          releaseData(),
+          '0.0.9',
+          UpdateTarget.macosPortable,
+        ),
+        throwsA(isA<UpdateException>()),
+      );
+    });
+
+    test('requires both macOS images so either machine can update', () {
+      // A release built for one architecture only must not silently satisfy
+      // the other; the failing lookup surfaces as a missing-asset error.
+      final data = releaseData();
+      (data['assets'] as List).removeWhere(
+        (item) => (item as Map)['name'] == 'ProjectViewer-0.0.10-macos-arm64.dmg',
+      );
+      expect(
+        () => GitHubUpdateService.parseRelease(
+          data,
+          '0.0.9',
+          UpdateTarget.macosPortable,
+          macosArchitecture: 'arm64',
+        ),
+        throwsA(isA<UpdateException>()),
+      );
+      // The Intel asset is still selectable.
+      expect(
+        GitHubUpdateService.parseRelease(
+          data,
+          '0.0.9',
+          UpdateTarget.macosPortable,
+          macosArchitecture: 'x86_64',
+        )!.asset.name,
+        'ProjectViewer-0.0.10-macos-x64.dmg',
+      );
+    });
   });
 
   group('GitHub requests', () {

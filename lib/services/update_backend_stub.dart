@@ -16,6 +16,9 @@ class _UnsupportedUpdateBackend implements UpdateBackend {
   Future<UpdateTarget> target() async => UpdateTarget.unsupported;
 
   @override
+  Future<String?> macosArchitecture() async => null;
+
+  @override
   Future<void> downloadAndInstall(
     UpdateRelease release, {
     required void Function(double?) onProgress,

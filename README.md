@@ -26,14 +26,29 @@ flutter run -d linux
 
 ## Tag 发布与安装包
 
-推送版本 tag（例如 `v0.0.3`）会自动校验它与 `pubspec.yaml` 版本一致，并在 GitHub Actions 的 x64 runner 上构建 Linux 和 Windows 桌面包。两个平台构建成功后，工作流会创建或更新对应的 GitHub Release 并上传安装包及 SHA-256 校验文件。
+推送版本 tag（例如 `v0.0.3`）会自动校验它与 `pubspec.yaml` 版本一致，并在 GitHub Actions 的 x64 / arm64 runner 上构建 Linux、Windows 和 macOS 桌面包。三个平台全部构建成功后，工作流会创建或更新对应的 GitHub Release 并上传安装包及 SHA-256 校验文件。
 
 - Linux：`.deb` 安装包与便携版 `.tar.gz`。
 - Windows：Inno Setup 安装程序 `.exe` 与便携版 `.zip`；均包含本地 MPP 解析器和对应平台的 Java 运行时。
+- macOS：Intel x64 与 Apple Silicon 两个 `.dmg` 磁盘映像，以及对应的 `.zip`；均包含本地 MPP 解析器和对应架构的 Java 运行时。
 
 手动构建 Windows 安装包需要 Windows x64、Flutter 3.50.1、JDK 21、Maven、Python 3 和 Inno Setup 6：先运行 `scripts/build-mpp-parser.ps1`，再执行 `flutter build windows --release` 与 `scripts/package-windows.ps1`。
 
+手动构建 macOS 安装包需要在 macOS 12 或更新版本上安装 Xcode 命令行工具、Flutter 3.50.1、JDK 21（含 jlink）和 Maven。内置的 Java 运行时只包含单一 CPU 架构，因此 Intel 与 Apple Silicon 包必须在对应架构的机器上分别构建：
+
+```bash
+./scripts/build-mpp-parser.sh
+FLUTTER_XCODE_ARCHS=arm64 flutter build macos --release   # 或 x86_64
+./scripts/package-macos.sh
+```
+
+`scripts/package-macos.sh` 会校验应用与内置 Java 运行时架构一致、重新做临时签名（Apple Silicon 上未签名的程序无法启动）、跑一次解析器冒烟测试，再输出 `.dmg`、`.zip` 与 `SHA256SUMS-macos-<arch>.txt`。若已配置 Apple Developer ID，可设置 `MACOS_SIGN_IDENTITY` 进行正式签名；当前流程不做公证，首次打开需右键选择「打开」。
+
 桌面版启动后会在后台检查本仓库的最新正式 Release，也可点击欢迎页底部版本号旁的「检查更新」。发现更高版本时按钮变为「下载更新」；点击后下载当前平台与安装方式对应的包，验证 Release 中的 SHA-256 校验值，再安装并重启。系统安装版需要确认管理员授权，便携版需要对应用目录及其父目录有写权限。更新失败可重试，便携版目录替换失败会恢复备份。浏览器版不提供自动安装。
+
+macOS 的更新流程与其他桌面版一致，但细节不同：下载对应的 `ProjectViewer-<版本>-macos-<架构>.dmg`，挂载后校验包内应用的代码签名与 Bundle 标识，确认内置解析器运行时架构正确，再暂存并复刻到应用位置。应用位于用户可写目录（如下载或自定义目录）时直接原地替换；位于 `/Applications` 时通过一次系统授权对话框完成备份、替换与失败回滚。更新过程会先退出当前进程，由独立脚本在退出后替换应用并重新启动。
+
+macOS 上也可以在 Finder 中双击 `.mpp` / `.mpt` 文件直接打开：首次使用时如系统询问用什么程序打开，请选择 ProjectViewer。应用已在运行时会把文件转发到现有窗口，未运行时会随启动一并打开。
 
 发布更新时需提高 `pubspec.yaml` 的语义版本（仅修改 `+build` 不触发更新），保留上述包名、Windows AppId 和校验文件。首次使用更新功能需手动安装包含该功能的版本；更早的版本无法自行获得更新按钮。
 

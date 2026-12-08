@@ -49,6 +49,38 @@ void main() {
   );
 
   test('a runner without the Linux file channel still starts', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     expect(await DesktopFiles().listen((_) async {}), isEmpty);
+  });
+
+  test('macOS forwards Finder opens through the same channel', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    messenger.setMockMethodCallHandler(DesktopFiles.channel, (call) async {
+      expect(call.method, 'ready');
+      return ['/Users/test/项目.mpp'];
+    });
+    final opened = <String>[];
+    final files = DesktopFiles();
+    expect(await files.listen((paths) async => opened.addAll(paths)), [
+      '/Users/test/项目.mpp',
+    ]);
+    await messenger.handlePlatformMessage(
+      DesktopFiles.channel.name,
+      codec.encodeMethodCall(
+        const MethodCall('openFiles', ['/Users/test/第二个.mpt']),
+      ),
+      (_) {},
+    );
+    expect(opened, ['/Users/test/第二个.mpt']);
+    files.dispose();
+    // After disposal the handler is gone, so late Finder events are ignored.
+    await messenger.handlePlatformMessage(
+      DesktopFiles.channel.name,
+      codec.encodeMethodCall(
+        const MethodCall('openFiles', ['/Users/test/ignored.mpp']),
+      ),
+      (_) {},
+    );
+    expect(opened, ['/Users/test/第二个.mpt']);
   });
 }

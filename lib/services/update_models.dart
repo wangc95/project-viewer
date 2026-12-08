@@ -3,6 +3,13 @@ enum UpdateTarget {
   linuxPortable,
   windowsInstaller,
   windowsPortable,
+
+  /// macOS bundle in a position the user can rewrite without elevation.
+  macosPortable,
+
+  /// macOS bundle installed under /Applications, replaced through one
+  /// administrator authorization prompt.
+  macosApplications,
   unsupported,
 }
 
@@ -54,6 +61,10 @@ abstract class UpdateBackend {
   bool get supported;
   Future<String> currentVersion();
   Future<UpdateTarget> target();
+
+  /// The macOS CPU architecture (`arm64` or `x86_64`) used to pick the right
+  /// release asset. Null on platforms whose packages are architecture-neutral.
+  Future<String?> macosArchitecture();
   Future<void> downloadAndInstall(
     UpdateRelease release, {
     required void Function(double?) onProgress,
