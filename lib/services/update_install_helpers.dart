@@ -113,7 +113,7 @@ else
         save_result "新版本无法启动且自动回滚失败。请运行 sudo dpkg -i '$rollback' 恢复原版本。"
       fi
     else
-      save_result "安装后应用无法启动。原版本回滚包保留在：$rollback；详细信息见更新日志。"
+      save_result "安装后应用无法启动。原版本回滚包保留在：${rollback}；详细信息见更新日志。"
     fi
   fi
 fi

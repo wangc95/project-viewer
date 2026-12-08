@@ -89,8 +89,11 @@ cp "$ROOT/assets/examples/sample-project.xml" "$STAGE/Contents/Resources/sample-
 # so the new code is signed before the outer bundle seal is recomputed. Set
 # MACOS_SIGN_IDENTITY to a Developer ID for real distribution; without it the
 # build is ad-hoc signed and must be opened via right-click → Open.
+# Every variable next to a Chinese character must be brace-delimited: macOS
+# ships bash 3.2, which is not UTF-8 aware and would absorb the following
+# multibyte character into the variable name ("SIGN_IDENTITY）: unbound variable").
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
-echo "重新签名应用包（$SIGN_IDENTITY）…"
+echo "重新签名应用包（${SIGN_IDENTITY}）…"
 
 # Sign only the code this script added: the bundled Java runtime and parser
 # native libraries. Flutter's own frameworks and dylibs keep the signatures
@@ -134,7 +137,7 @@ rm -rf "$DMG_STAGE"
 mkdir -p "$DMG_STAGE"
 ditto "$STAGE" "$DMG_STAGE/ProjectViewer.app"
 cat > "$DMG_STAGE/README.txt" <<EOF
-ProjectViewer $VERSION — macOS $EXPECTED_SLICE 桌面版
+ProjectViewer ${VERSION} — macOS ${EXPECTED_SLICE} 桌面版
 
 将 ProjectViewer.app 拖入「应用程序」文件夹后即可运行。
 本包使用临时签名，未经过 Apple 公证。
@@ -146,7 +149,7 @@ ProjectViewer $VERSION — macOS $EXPECTED_SLICE 桌面版
 受密码保护的文件暂不支持；MPX 格式尚未接入。
 程序只读，不会修改或上传项目文件。
 
-运行需要 macOS 12 或更新版本，CPU 架构须为 $EXPECTED_SLICE。
+运行需要 macOS 12 或更新版本，CPU 架构须为 ${EXPECTED_SLICE}。
 请保留 ProjectViewer.app 整体，不要只复制其中的可执行文件。
 EOF
 DMG="$DIST/$NAME.dmg"
