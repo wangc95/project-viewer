@@ -75,7 +75,10 @@ rm -rf "$STAGE"
 # forks survive; plain cp -R can break the embedded frameworks.
 ditto "$APP" "$STAGE"
 
-PARSER_DEST="$STAGE/Contents/MacOS/parser"
+# The parser lives in Contents/Resources, not beside the executable: codesign
+# treats every subdirectory of Contents/MacOS as a nested bundle and fails with
+# "bundle format unrecognized" on data-only folders such as licenses/.
+PARSER_DEST="$STAGE/Contents/Resources/parser"
 rm -rf "$PARSER_DEST"
 ditto "$PARSER" "$PARSER_DEST"
 ditto "$ROOT/native/mpp-parser/src" "$PARSER_DEST/source/src"
@@ -98,12 +101,15 @@ echo "重新签名应用包（${SIGN_IDENTITY}）…"
 # Sign only the code this script added: the bundled Java runtime and parser
 # native libraries. Flutter's own frameworks and dylibs keep the signatures
 # Xcode produced, which avoids stripping entitlements a framework may need.
-# Signs innermost first so nested signatures are in place before the seal.
+# Apple recommends signing inside-out rather than relying on --deep.
 sign_new_code() {
   local candidate
   while IFS= read -r -d '' candidate; do
     [[ "$(file -b "$candidate" 2>/dev/null)" == *Mach-O* ]] || continue
-    codesign --force --sign "$SIGN_IDENTITY" "$candidate"
+    # A failed signature must stop the build: an unsigned Mach-O binary in the
+    # bundle is rejected by Gatekeeper on launch.
+    codesign --force --sign "$SIGN_IDENTITY" "$candidate" ||
+      { echo "签名失败：$candidate" >&2; exit 1; }
   done < <(find "$1" -type f -print0)
 }
 sign_new_code "$PARSER_DEST"

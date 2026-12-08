@@ -124,7 +124,15 @@ class MacosUpdateTools {
     // would install successfully but break MPP parsing.
     final arch = await Process.run('/usr/bin/lipo', [
       '-archs',
-      p.join(app.path, 'Contents', 'MacOS', 'parser', 'runtime', 'bin', 'java'),
+      p.join(
+        app.path,
+        'Contents',
+        'Resources',
+        'parser',
+        'runtime',
+        'bin',
+        'java',
+      ),
     ], runInShell: false);
     if (arch.exitCode != 0 || '${arch.stdout}'.trim().isEmpty) {
       throw const UpdateException('更新包缺少可用的内置解析器运行时。');

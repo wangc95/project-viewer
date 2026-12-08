@@ -14,10 +14,18 @@ Future<String> readMpp(Uint8List bytes) async {
       !List.generate(8, (i) => bytes[i] == magic[i]).every((b) => b)) {
     throw const ProjectImportException('文件不是有效的 MPP / MPT 二进制文件，或文件已损坏。');
   }
+  final executableDirectory = Directory(Platform.resolvedExecutable).parent;
   final candidates = [
     if (Platform.environment['PROJECTVIEWER_PARSER_DIR'] case final String path)
       Directory(path),
-    Directory('${File(Platform.resolvedExecutable).parent.path}/parser'),
+    // A macOS .app keeps the parser in Contents/Resources: codesign treats
+    // every subdirectory of Contents/MacOS as a nested bundle and rejects the
+    // data-only folders there, such as the license notices.
+    if (Platform.isMacOS)
+      Directory(
+        '${executableDirectory.parent.path}/Resources/parser',
+      ),
+    Directory('${executableDirectory.path}/parser'),
     Directory('${Directory.current.path}/build/mpp-parser'),
   ];
   Directory? parser;

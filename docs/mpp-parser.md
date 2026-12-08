@@ -29,6 +29,8 @@ flutter run -d linux
 
 Linux 发行包包含 `parser/projectviewer-mpp-parser.jar`、`parser/lib/*.jar` 和 `parser/runtime/bin/java`。桥接首先查找可执行文件同目录下的 parser；开发环境回退到当前工作区 `build/mpp-parser`。测试或部署可用 `PROJECTVIEWER_PARSER_DIR` 指定目录。
 
+macOS 的 `.app` 把 parser 放在 `Contents/Resources/parser` 而不是可执行文件旁边：`codesign` 会把 `Contents/MacOS` 下的每个子目录都当作嵌套 bundle，遇到只装许可证文本的普通目录就会报 `bundle format unrecognized`。桥接在 macOS 上因此优先查找 `Contents/Resources/parser`，再回退到旧位置。
+
 ```bash
 ./scripts/build-linux.sh
 flutter test
