@@ -359,10 +359,12 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
     keyboardType: keyboardType,
     minLines: minLines,
     maxLines: maxLines,
-    decoration: InputDecoration(
-      labelText: label,
-      hintText: hint,
+    decoration: lensFieldDecoration(
+      context,
+      label,
+      hint: hint,
       suffixIcon: suffixIcon,
+      alignLabelWithHint: minLines > 1,
     ),
     onChanged: (_) => _clearError(),
   );
@@ -404,7 +406,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
     Map<T, String> choices,
     ValueChanged<T> onChanged,
   ) => DropdownButtonFormField<T>(
-    decoration: InputDecoration(labelText: label),
+    decoration: lensFieldDecoration(context, label),
     initialValue: selected,
     isExpanded: true,
     items: [
@@ -452,6 +454,50 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
     ),
   ];
 
+  /// Group heading for related fields. Fixed rows get breathing room above
+  /// them so stacked fields do not read as one continuous block.
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.only(top: 6, bottom: 2),
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: .4,
+        color: LensColors.of(context).muted,
+      ),
+    ),
+  );
+
+  /// Informational or error line. Boxed so it is not mistaken for a field
+  /// label, and colored from the palette to stay legible in both themes.
+  Widget _notice(String message, Color color, Color background, {Key? key}) =>
+      Semantics(
+        key: key,
+        liveRegion: key != null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: color.withValues(alpha: .28)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Icon(Icons.info_outline_rounded, size: 15, color: color),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(fontSize: 11, height: 1.6, color: color),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
@@ -465,20 +511,29 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
     return AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      title: Text(
-        task == null ? '新建任务' : '编辑任务',
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+      contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          Text(
+            task == null ? '新建任务' : '编辑任务',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            '保存将替换原 MPP 文件「${widget.fileName}」，不会自动创建备份。',
+            style: TextStyle(fontSize: 11, height: 1.5, color: colors.muted),
+          ),
+        ],
       ),
       content: SizedBox(
         width: 400,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
+          spacing: 14,
           children: [
-            Text(
-              '保存将替换原 MPP 文件「${widget.fileName}」，不会自动创建备份。',
-              style: TextStyle(color: colors.text),
-            ),
             if (task == null && options == null)
               const Text('新任务将作为顶层普通任务添加。')
             else if (task == null)
@@ -495,11 +550,12 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
             _field(
               _notes,
               TaskColumn.notes.label,
-              minLines: 2,
-              maxLines: 4,
+              minLines: 3,
+              maxLines: 5,
               keyboardType: TextInputType.multiline,
             ),
             if (options != null) ...[
+              _section('层级与分配'),
               if (!_isSummary || _addingSummary)
                 TaskRelationshipField(
                   label: '父级任务',
@@ -508,7 +564,8 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
                 ),
               ..._relationshipFields(options, _relations),
               if (_addingSummary) ...[
-                _choiceField('首个子任务', _childMode, const {
+                _section('首个子任务'),
+                _choiceField('创建方式', _childMode, const {
                   _FirstChildMode.create: '新建普通任务',
                   _FirstChildMode.existing: '选择现有普通任务',
                 }, (value) => _childMode = value),
@@ -530,28 +587,38 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
                   ),
               ],
               if (formerParent != null)
-                Text(
+                _notice(
                   '移走最后一个子任务后，原父级「$formerParent」可能变为普通任务。',
-                  style: TextStyle(color: colors.warningText),
+                  colors.warningText,
+                  colors.warningBackground,
                 ),
-              if (_isSummary) const Text('如果当前文件不支持汇总任务的资源或前置关系，保存时将提示。'),
+              if (_isSummary)
+                _notice(
+                  '如果当前文件不支持汇总任务的资源或前置关系，保存时将提示。',
+                  colors.text,
+                  colors.surfaceVariant,
+                ),
             ],
             if (_error case final error?)
-              Semantics(
+              _notice(
+                error,
+                colors.red,
+                colors.criticalBackground,
                 key: _errorKey,
-                liveRegion: true,
-                child: Text(error, style: TextStyle(color: colors.red)),
               ),
           ],
         ),
       ),
       actions: [
         if (_saving)
-          const SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              semanticsLabel: '正在保存任务',
+          const Padding(
+            padding: EdgeInsets.only(right: 8, bottom: 8),
+            child: SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                semanticsLabel: '正在保存任务',
+              ),
             ),
           ),
         LensButton('取消', onPressed: _saving ? null : _cancel),

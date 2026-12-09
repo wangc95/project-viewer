@@ -145,7 +145,10 @@ class LensButton extends StatelessWidget {
               ? BorderSide.none
               : BorderSide(color: LensColors.of(context).border),
         ),
-        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        // A bare TextStyle here would replace the themed one wholesale and drop
+        // the app font family, so labels fall back to the platform font.
+        textStyle: (Theme.of(context).textTheme.labelLarge ?? const TextStyle())
+            .copyWith(fontSize: 12, fontWeight: FontWeight.w500),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -335,6 +338,49 @@ class HorizontalBar extends StatelessWidget {
       scrollDirection: Axis.horizontal,
       child: Row(children: children),
     ),
+  );
+}
+
+/// Input decoration for form fields inside dialogs and panels. The theme
+/// fills fields with the page colour, which is invisible where the surface is
+/// already that colour (dialogs), so forms ask for a contrasting surface here.
+InputDecoration lensFieldDecoration(
+  BuildContext context,
+  String label, {
+  String? hint,
+  Widget? suffixIcon,
+  Widget? prefixIcon,
+  bool alignLabelWithHint = false,
+}) {
+  final colors = LensColors.of(context);
+  TextStyle labelStyle(Color color, double size) =>
+      TextStyle(fontSize: size, color: color, letterSpacing: .1);
+  OutlineInputBorder border(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: color, width: width),
+      );
+  return InputDecoration(
+    labelText: label,
+    hintText: hint,
+    suffixIcon: suffixIcon,
+    prefixIcon: prefixIcon,
+    alignLabelWithHint: alignLabelWithHint,
+    isDense: true,
+    filled: true,
+    fillColor: colors.surface,
+    // Always float the label so a column of fields reads as label + value
+    // everywhere, rather than mixing floated labels with centred placeholders.
+    floatingLabelBehavior: FloatingLabelBehavior.always,
+    labelStyle: labelStyle(colors.text, 12),
+    // Shrink the floated label so it clears the border instead of crowding it.
+    floatingLabelStyle: labelStyle(colors.text, 11),
+    hintStyle: labelStyle(colors.muted, 12),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    border: border(colors.border),
+    enabledBorder: border(colors.border),
+    disabledBorder: border(colors.border.withValues(alpha: .5)),
+    focusedBorder: border(colors.primary, 1.5),
   );
 }
 

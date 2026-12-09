@@ -376,7 +376,7 @@ class _PredecessorEditorState extends State<_PredecessorEditor> {
     Map<String, String> options,
     ValueChanged<String> onChanged,
   ) => DropdownButtonFormField<String>(
-    decoration: InputDecoration(labelText: label),
+    decoration: lensFieldDecoration(context, label),
     initialValue: value,
     isExpanded: true,
     items: [
@@ -425,12 +425,18 @@ class _PredecessorEditorState extends State<_PredecessorEditor> {
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
     insetPadding: const EdgeInsets.all(16),
-    title: const Text('编辑前置关系'),
+    titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+    contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+    actionsPadding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+    title: const Text(
+      '编辑前置关系',
+      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+    ),
     content: SizedBox(
       width: 340,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 10,
+        spacing: 14,
         children: [
           _rowTitle(widget.title),
           _select('关系类型', _type, _relations, (value) => _type = value),
@@ -440,16 +446,16 @@ class _PredecessorEditorState extends State<_PredecessorEditor> {
               signed: true,
               decimal: true,
             ),
-            decoration: InputDecoration(
-              labelText: '提前／滞后量',
-              helperText: '负数为提前，正数为滞后。',
-              errorText: _error,
+            decoration: lensFieldDecoration(
+              context,
+              '提前／滞后量',
+              hint: '负数为提前，正数为滞后',
               suffixIcon: IconButton(
                 tooltip: '切换提前或滞后',
                 onPressed: _toggleSign,
-                icon: const Icon(Icons.exposure),
+                icon: const Icon(Icons.exposure, size: 18),
               ),
-            ),
+            ).copyWith(errorText: _error),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
@@ -479,31 +485,57 @@ class TaskRelationshipField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = LensColors.of(context);
-    return OutlinedButton(
-      onPressed: onPressed,
-      style: OutlinedButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        side: BorderSide(color: colors.border),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label),
-                Text(
-                  value,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: colors.text, fontSize: 12),
-                ),
-              ],
-            ),
+    final enabled = onPressed != null;
+    // Styled as a text field rather than a button so pickers line up with the
+    // inputs above them; the label uses the same size as a floated field label.
+    return Material(
+      color: colors.surface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border),
           ),
-          if (onPressed != null) const Icon(Icons.chevron_right, size: 18),
-        ],
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: .1,
+                        color: colors.text,
+                      ),
+                    ),
+                    Text(
+                      value,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: enabled ? colors.ink : colors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onPressed != null)
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: colors.muted,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -547,21 +579,27 @@ Future<T?> _showPicker<T, V>(
         final matches = items(query);
         return AlertDialog(
           insetPadding: const EdgeInsets.all(16),
-          title: Text(title),
-          contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+          contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+          actionsPadding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+          title: Text(
+            title,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
           content: SizedBox(
             width: 440,
             height: 380,
             child: Column(
               children: [
                 TextField(
-                  decoration: InputDecoration(
-                    labelText: searchLabel,
+                  decoration: lensFieldDecoration(
+                    context,
+                    searchLabel,
                     prefixIcon: const Icon(Icons.search, size: 18),
                   ),
                   onChanged: (value) => update(() => query = value.trim()),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Expanded(
                   child: matches.isEmpty
                       ? const Center(child: Text('没有匹配的结果'))
