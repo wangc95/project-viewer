@@ -217,7 +217,8 @@ String _macosArch(String? architecture) => switch (architecture) {
 };
 
 /// Release bodies come from a remote response, so bound their length and
-/// normalize line endings before the prompt renders them as plain text.
+/// normalize line endings before the prompt parses them as Markdown. The body
+/// is kept as Markdown; rendering happens in the prompt.
 String _releaseNotes(Object? body) {
   if (body is! String) return '';
   const maxLength = 8000;

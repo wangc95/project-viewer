@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/app_updates.dart';
 import 'design_system.dart';
+import 'release_notes_view.dart';
 
 /// Shows the new version, what changed, and the choice to update now or skip
 /// this release. Downloading happens inside the dialog so its progress and
@@ -68,25 +69,20 @@ class _UpdatePromptDialog extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: colors.muted),
               ),
               Container(
-                constraints: const BoxConstraints(maxHeight: 280),
-                padding: const EdgeInsets.all(12),
+                constraints: const BoxConstraints(maxHeight: 300),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
                 decoration: BoxDecoration(
                   color: colors.surface,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: colors.border),
                 ),
                 child: SingleChildScrollView(
-                  child: SelectableText(
-                    notes.isEmpty
-                        ? '本次更新未提供详细说明，可在 GitHub Release 页面查看。'
-                        : notes,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.8,
-                      color: notes.isEmpty ? colors.muted : colors.text,
-                      fontFamily: 'NotoSansSC',
-                    ),
-                  ),
+                  child: notes.isEmpty
+                      ? Text(
+                          '本次更新未提供详细说明，可在 GitHub Release 页面查看。',
+                          style: TextStyle(fontSize: 12, color: colors.muted),
+                        )
+                      : ReleaseNotesView(notes),
                 ),
               ),
               if (downloading)

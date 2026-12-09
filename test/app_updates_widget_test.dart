@@ -233,12 +233,20 @@ void main() {
   ) async {
     final store = MemoryIgnoredUpdateStore();
     final service = _FakeUpdateService()
-      ..available = _release(notes: '新增任务编辑\n修复 macOS 打包');
+      ..available = _release(
+        notes: '## 更新内容\n\n- 新增**任务编辑**\n- 修复 macOS 打包',
+      );
     await launch(tester, service, ignoredStore: store);
     await tester.pumpAndSettle();
     expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
     expect(find.text('当前版本 v2.3.4+12'), findsOneWidget);
-    expect(find.text('新增任务编辑\n修复 macOS 打包'), findsOneWidget);
+    // Notes render as Markdown, so the heading and list items are separate
+    // widgets and the markup characters are gone.
+    expect(find.text('更新内容'), findsOneWidget);
+    expect(find.textContaining('新增任务编辑'), findsOneWidget);
+    expect(find.textContaining('修复 macOS 打包'), findsOneWidget);
+    expect(find.textContaining('##'), findsNothing);
+    expect(find.textContaining('**'), findsNothing);
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('忽略本次更新'));
     await tester.pumpAndSettle();
