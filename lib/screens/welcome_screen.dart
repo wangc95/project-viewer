@@ -19,6 +19,8 @@ class WelcomeScreen extends StatefulWidget {
     this.onDropWithPath,
     this.recentDocuments = const [],
     this.onOpenRecent,
+    this.onSettings,
+    this.settingsOpen = false,
     this.busy = false,
     this.showWindowControls = false,
     this.themeMode = ThemeMode.system,
@@ -33,10 +35,10 @@ class WelcomeScreen extends StatefulWidget {
   final Future<void> Function(Uint8List, String, String?)? onDropWithPath;
   final List<RecentDocument> recentDocuments;
   final Future<void> Function(RecentDocument)? onOpenRecent;
-  final bool busy;
+  final bool busy, settingsOpen;
   final bool showWindowControls;
   final ThemeMode themeMode;
-  final VoidCallback? onCycleTheme;
+  final VoidCallback? onCycleTheme, onSettings;
   final String? version;
   final UpdateController? updateController;
   final VoidCallback? onCheckForUpdates, onInstallUpdate;
@@ -50,6 +52,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   String query = '';
   bool dragging = false;
   final searchController = TextEditingController();
+
+  bool get _projectDropEnabled => !widget.busy && !widget.settingsOpen;
+  bool get _canDropProject =>
+      mounted &&
+      _projectDropEnabled &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  @override
+  void didUpdateWidget(covariant WelcomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_projectDropEnabled) dragging = false;
+  }
+
   @override
   void dispose() {
     searchController.dispose();
@@ -194,10 +209,23 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Widget _topBar() => LayoutBuilder(
     builder: (context, constraints) {
+      final settings = widget.onSettings == null
+          ? null
+          : LensButton(
+              '设置',
+              icon: Icons.settings_outlined,
+              quiet: true,
+              onPressed: _projectDropEnabled ? widget.onSettings : null,
+            );
+      final wide = constraints.maxWidth >= (settings == null ? 800 : 960);
       final left = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           const Brand(subtitle: true),
+          if (!wide && settings != null) ...[
+            const SizedBox(width: 12),
+            settings,
+          ],
           const SizedBox(width: 32),
           LensButton('帮助中心', quiet: true, onPressed: _help),
         ],
@@ -205,6 +233,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       final right = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (wide && settings != null) ...[settings, const SizedBox(width: 8)],
           SearchBox(
             hint: '搜索项目或文件',
             width: constraints.maxWidth < 900 ? 180 : 268,
@@ -221,7 +250,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             message: '关于 ProjectViewer',
             child: LensButton(
               '',
-              icon: Icons.settings_outlined,
+              icon: Icons.info_outline_rounded,
               onPressed: () => showInformation(
                 context,
                 '关于 ProjectViewer',
@@ -244,7 +273,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             color: colors.surface,
             border: Border(bottom: BorderSide(color: colors.border)),
           ),
-          child: constraints.maxWidth >= 800
+          child: wide
               ? Row(
                   children: [
                     Expanded(child: left),
@@ -261,6 +290,37 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       );
     },
   );
+
+  Future<void> _dropProject(DropDoneDetails details) async {
+    if (!_canDropProject) return;
+    setState(() => dragging = false);
+    if (details.files.isEmpty) return;
+    if (details.files.length > 1) {
+      showInformation(context, '请选择单个文件', '每次打开一个项目文件。');
+      return;
+    }
+    final file = details.files.first;
+    try {
+      final size = await file.length();
+      if (!mounted || !_canDropProject) return;
+      if (size > 200 * 1024 * 1024) {
+        showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      if (!_canDropProject) return;
+      final onDropWithPath = widget.onDropWithPath;
+      if (onDropWithPath != null) {
+        await onDropWithPath(bytes, file.name, file.path);
+      } else {
+        await widget.onDrop(bytes, file.name);
+      }
+    } catch (_) {
+      if (mounted && _canDropProject) {
+        showInformation(context, '无法读取文件', '请检查文件是否可访问后重试。');
+      }
+    }
+  }
 
   Widget _mainContent(double width) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,34 +339,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       ),
       const SizedBox(height: 24),
       DropTarget(
-        onDragEntered: (_) => setState(() => dragging = true),
-        onDragExited: (_) => setState(() => dragging = false),
-        onDragDone: (details) async {
-          setState(() => dragging = false);
-          if (widget.busy || details.files.isEmpty) return;
-          if (details.files.length > 1) {
-            showInformation(context, '请选择单个文件', '每次打开一个项目文件。');
-            return;
-          }
-          final file = details.files.first;
-          if (await file.length() > 200 * 1024 * 1024) {
-            if (mounted) {
-              showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
-            }
-            return;
-          }
-          try {
-            final bytes = await file.readAsBytes();
-            final onDropWithPath = widget.onDropWithPath;
-            if (onDropWithPath != null) {
-              await onDropWithPath(bytes, file.name, file.path);
-            } else {
-              await widget.onDrop(bytes, file.name);
-            }
-          } catch (_) {
-            if (mounted) showInformation(context, '无法读取文件', '请检查文件是否可访问后重试。');
-          }
+        enable: _projectDropEnabled,
+        onDragEntered: (_) {
+          if (_canDropProject) setState(() => dragging = true);
         },
+        onDragExited: (_) {
+          if (_projectDropEnabled && dragging) setState(() => dragging = false);
+        },
+        onDragDone: _dropProject,
         child: CustomPaint(
           foregroundPainter: DashedBorder(
             color: dragging ? colors.primary : colors.border,
@@ -363,7 +403,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       icon: Icons.folder_open_outlined,
                       primary: true,
                       height: 43,
-                      onPressed: widget.busy ? null : widget.onPick,
+                      onPressed: _projectDropEnabled ? widget.onPick : null,
                     ),
                     LensButton(
                       '查看示例项目',
@@ -530,7 +570,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 _stat(Icons.checklist_rounded, '${document.taskCount} 任务'),
                 _stat(
                   Icons.calendar_today_outlined,
-                  '${_formatDate(document.start)} – ${_formatDate(document.finish)}',
+                  document.start == null || document.finish == null
+                      ? '暂无任务日期'
+                      : '${_formatDate(document.start!)} – ${_formatDate(document.finish!)}',
                 ),
               ],
             ),
@@ -640,7 +682,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             ),
             SizedBox(height: 12),
             Text(
-              '所有解析均在本地完成，文件不会离开你的设备。默认以只读模式打开，避免误改源文件，宏与外部链接不会被执行。',
+              '所有解析均在本地完成，文件不会离开你的设备。默认只读；配置 MPP 写入组件后，只有确认保存才会修改原文件。',
               style: TextStyle(fontSize: 12, height: 1.8, color: colors.text),
             ),
             SizedBox(height: 12),
@@ -663,7 +705,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       : const Color(0xFFE6F7F5),
                 ),
                 LensBadge(
-                  '只读保护',
+                  '原文件保护',
                   color: colors.teal,
                   background: colors.isDark
                       ? colors.teal.withValues(alpha: .16)

@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 
+import 'models/mpp_task_change.dart';
 import 'models/project.dart';
 import 'services/app_updates.dart';
 import 'services/desktop_files.dart';
+import 'services/local_file_picker.dart';
+import 'services/mpp_edit_session.dart';
+import 'services/mpp_writer_settings.dart';
 import 'services/project_importer.dart';
 import 'services/recent_documents.dart';
 import 'services/recent_file_stub.dart'
@@ -15,7 +20,10 @@ import 'services/recent_file_stub.dart'
 import 'screens/welcome_screen.dart';
 import 'screens/workspace_screen.dart';
 import 'widgets/design_system.dart';
+import 'widgets/mpp_writer_settings_dialog.dart';
 import 'widgets/window_controls.dart';
+
+String _mppFingerprint(Uint8List bytes) => sha256.convert(bytes).toString();
 
 void main(List<String> arguments) =>
     runApp(ProjectViewerApp(initialPaths: arguments));
@@ -85,6 +93,11 @@ class ProjectHome extends StatefulWidget {
 
 class _ProjectHomeState extends State<ProjectHome> {
   Project? project;
+  Object? _documentId;
+  String? _sourcePath, _writeHint;
+  MppEditSession? _editSession;
+  Completer<void>? _projectModalClosed;
+  bool _savingTask = false;
   bool busy = false;
   List<RecentDocument> recentDocuments = const [];
   final _desktopFiles = DesktopFiles();
@@ -161,7 +174,10 @@ class _ProjectHomeState extends State<ProjectHome> {
   }
 
   Future<void> _openPath(String path) async {
-    if (busy) return;
+    while (mounted && _projectModalClosed != null) {
+      await _projectModalClosed!.future;
+    }
+    if (!mounted || busy) return;
     setState(() => busy = true);
     try {
       final localPath = path.startsWith('file:')
@@ -197,12 +213,33 @@ class _ProjectHomeState extends State<ProjectHome> {
     }
   }
 
-  Future<void> pickFile() async {
-    if (busy) return;
+  Future<void> _showWriterSettings() async {
+    if (busy || project != null || _projectModalClosed != null) return;
+    setState(() => _onProjectModalChanged(true));
     try {
-      final result = await FilePicker.pickFile(
+      final settings = await MppWriterSettings.load();
+      if (!mounted) return;
+      await showMppWriterSettingsDialog(
+        context: context,
+        initial: settings,
+        onSave: MppWriterSettings.save,
+      );
+    } on MppWriterSettingsException catch (error) {
+      if (mounted) showInformation(context, '无法打开设置', error.message);
+    } finally {
+      if (mounted) {
+        setState(() => _onProjectModalChanged(false));
+      } else {
+        _onProjectModalChanged(false);
+      }
+    }
+  }
+
+  Future<void> pickFile() async {
+    if (busy || _projectModalClosed != null) return;
+    try {
+      final result = await pickLocalFile(
         dialogTitle: '打开 Microsoft Project 文件',
-        type: FileType.custom,
         allowedExtensions: ['xml', 'mpp', 'mpt'],
       );
       if (!mounted || result == null) return;
@@ -229,7 +266,10 @@ class _ProjectHomeState extends State<ProjectHome> {
     String name, {
     String? sourcePath,
   }) async {
-    if (busy) return;
+    while (mounted && _projectModalClosed != null) {
+      await _projectModalClosed!.future;
+    }
+    if (!mounted || busy) return;
     if (bytes.length > 200 * 1024 * 1024) {
       showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
       return;
@@ -238,27 +278,36 @@ class _ProjectHomeState extends State<ProjectHome> {
     try {
       final parsed = await ProjectImporter.read(bytes, name);
       if (!mounted) return;
-      setState(() => project = parsed);
-      if (sourcePath != null && sourcePath.isNotEmpty && !parsed.isDemo) {
-        try {
-          final documents = await RecentDocuments.record(
-            RecentDocument(
-              path: sourcePath,
-              name: parsed.name,
-              openedAt: DateTime.now(),
-              sizeBytes: bytes.length,
-              taskCount: parsed.tasks.length,
-              progress: parsed.progress,
-              start: parsed.start,
-              finish: parsed.finish,
-            ),
-          );
-          if (mounted) {
-            setState(() => recentDocuments = documents);
+      MppEditSession? session;
+      String? writeHint;
+      if (name.toLowerCase().endsWith('.mpp')) {
+        if (sourcePath == null || sourcePath.isEmpty) {
+          writeHint = '无法获取原文件路径，请从桌面版打开本地 MPP 文件。';
+        } else {
+          try {
+            session = await MppEditSession.open(
+              sourcePath,
+              parsed,
+              await compute(_mppFingerprint, bytes),
+              configuration: await MppWriterSettings.load(),
+            );
+          } on MppWriteException catch (error) {
+            writeHint = error.message;
+          } on MppWriterSettingsException catch (error) {
+            writeHint = '${error.message} 请返回欢迎页检查设置。';
           }
-        } catch (_) {
-          // Persistence failure must not prevent viewing the successfully parsed file.
         }
+      }
+      if (!mounted) return;
+      setState(() {
+        project = parsed;
+        _documentId = Object();
+        _sourcePath = sourcePath;
+        _editSession = session;
+        _writeHint = writeHint;
+      });
+      if (sourcePath != null && sourcePath.isNotEmpty && !parsed.isDemo) {
+        await _recordRecent(sourcePath, parsed, bytes.length);
       }
       if (parsed.skippedTasks > 0 && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -288,6 +337,66 @@ class _ProjectHomeState extends State<ProjectHome> {
     }
   }
 
+  Future<void> _recordRecent(String path, Project document, int size) async {
+    try {
+      final documents = await RecentDocuments.record(
+        RecentDocument(
+          path: path,
+          name: document.name,
+          openedAt: DateTime.now(),
+          sizeBytes: size,
+          taskCount: document.tasks.length,
+          progress: document.progress,
+          start: document.tasks.isEmpty ? null : document.start,
+          finish: document.tasks.isEmpty ? null : document.finish,
+        ),
+      );
+      if (mounted) setState(() => recentDocuments = documents);
+    } catch (_) {
+      // Recent history is optional, independent of an import or save.
+    }
+  }
+
+  void _onProjectModalChanged(bool open) {
+    if (open) {
+      _projectModalClosed ??= Completer<void>();
+    } else {
+      final dialog = _projectModalClosed;
+      _projectModalClosed = null;
+      dialog?.complete();
+    }
+  }
+
+  Future<MppSaveResult> _saveTask(MppTaskChange change) async {
+    final session = _editSession;
+    final path = _sourcePath;
+    if (session == null || path == null || busy || _savingTask) {
+      throw const MppWriteException('当前项目不能保存任务修改。');
+    }
+    _savingTask = true;
+    try {
+      final result = await session.save(change);
+      if (mounted) {
+        setState(() => project = result.project);
+        await _recordRecent(path, result.project, result.sizeBytes);
+      }
+      return result;
+    } finally {
+      _savingTask = false;
+    }
+  }
+
+  void _home() {
+    if (busy || _projectModalClosed != null) return;
+    setState(() {
+      project = null;
+      _documentId = null;
+      _sourcePath = null;
+      _editSession = null;
+      _writeHint = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Theme(
     // Only project data needs the complete CJK fonts. Keep them off the
@@ -304,6 +413,10 @@ class _ProjectHomeState extends State<ProjectHome> {
               onCheckForUpdates: () => unawaited(_checkForUpdates()),
               onInstallUpdate: () => unawaited(_updates.install()),
               busy: busy,
+              settingsOpen: _projectModalClosed != null,
+              onSettings: ProjectImporter.supportsMpp
+                  ? _showWriterSettings
+                  : null,
               showWindowControls: hasCustomWindowControls,
               themeMode: widget.themeMode,
               onCycleTheme: widget.onCycleTheme,
@@ -314,14 +427,23 @@ class _ProjectHomeState extends State<ProjectHome> {
               recentDocuments: recentDocuments,
               onOpenRecent: _openRecent,
               onOpenDemo: () {
-                if (!busy) setState(() => project = Project.demo());
+                if (!busy && _projectModalClosed == null) {
+                  setState(() {
+                    project = Project.demo();
+                    _documentId = Object();
+                  });
+                }
               },
             )
           : WorkspaceScreen(
-              key: ObjectKey(project),
+              key: ObjectKey(_documentId),
               project: project!,
-              onHome: () => setState(() => project = null),
+              onHome: _home,
               onPick: pickFile,
+              opening: busy,
+              writeHint: _writeHint,
+              onTaskChange: _editSession == null ? null : _saveTask,
+              onTaskDialogChanged: _onProjectModalChanged,
               showWindowControls: hasCustomWindowControls,
               themeMode: widget.themeMode,
               onCycleTheme: widget.onCycleTheme,

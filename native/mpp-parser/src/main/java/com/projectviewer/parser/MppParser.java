@@ -46,6 +46,10 @@ public final class MppParser {
     }
 
     public static Map<String, Object> parse(Path input) throws Exception {
+        return projectJson(readProject(input));
+    }
+
+    static ProjectFile readProject(Path input) throws Exception {
         long size = Files.size(input);
         if (size == 0 || size > MAX_INPUT) throw new IOException("Input size limit");
         byte[] magic = new byte[8];
@@ -60,20 +64,49 @@ public final class MppParser {
         reader.setRespectPasswordProtection(true);
         ProjectFile project = reader.read(input.toFile());
         if (project.getTasks().size() > MAX_TASKS) throw new IOException("Task limit");
+        return project;
+    }
+
+    static Map<String, Object> projectJson(ProjectFile project) throws IOException {
         List<Map<String, Object>> tasks = new ArrayList<>();
         int skipped = 0;
         // Use tree order instead of raw file storage order, retaining outline hierarchy.
         for (Task task : project.getChildTasks()) {
             skipped += appendTask(task, project, tasks);
         }
-        if (tasks.isEmpty()) throw new IOException("No dated tasks");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("schemaVersion", 1);
         result.put("format", "MPP");
         result.put("parser", "MPXJ 16.11.0");
+        result.put("mppFileType", project.getProjectProperties().getMppFileType());
+        var resources = new ArrayList<Map<String, Object>>();
+        for (var resource : project.getResources()) {
+            Integer uid = resource.getUniqueID();
+            if (uid != null && uid > 0 && !resource.getNull()) {
+                resources.add(Map.of("uid", uid, "id", resource.getID() == null ? uid : resource.getID(),
+                        "name", Objects.toString(resource.getName(), "")));
+            }
+        }
+        result.put("resources", resources);
+        var references = new ArrayList<Map<String, Object>>();
+        for (Task task : project.getTasks()) {
+            Integer uid = task.getUniqueID();
+            if (uid != null && uid > 0 && !task.getNull()) {
+                references.add(Map.of("uid", uid, "id", task.getID() == null ? uid : task.getID(),
+                        "name", Objects.toString(task.getName(), ""), "summary", task.getSummary() || task.hasChildTasks(),
+                        "parentUid", parentUid(task)));
+            }
+        }
+        result.put("taskReferences", references);
         result.put("tasks", tasks);
         result.put("skippedTasks", skipped);
+        if (tasks.isEmpty()) result.put("noDisplayableTasks", true);
         return result;
+    }
+
+    private static int parentUid(Task task) {
+        Integer parent = task.getParentTaskUniqueID();
+        return parent == null ? 0 : parent;
     }
 
     private static int appendTask(Task task, ProjectFile project, List<Map<String, Object>> tasks) throws IOException {
@@ -88,6 +121,8 @@ public final class MppParser {
             } else {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("id", task.getID() == null ? task.getUniqueID() : task.getID());
+                item.put("uid", task.getUniqueID());
+                item.put("parentUid", parentUid(task));
                 item.put("name", task.getName());
                 item.put("start", start.toString());
                 item.put("finish", finish.toString());
@@ -97,6 +132,8 @@ public final class MppParser {
                 item.put("critical", task.getCritical());
                 item.put("progress", task.getPercentageComplete() == null ? 0 : task.getPercentageComplete().intValue());
                 item.put("notes", task.getNotes() == null ? "" : task.getNotes());
+                item.put("resourceUids", task.getResourceAssignments().stream()
+                    .map(ResourceAssignment::getResourceUniqueID).filter(uid -> uid != null && uid > 0).distinct().toList());
                 item.put("resource", task.getResourceAssignments().stream()
                     .map(ResourceAssignment::getResource).filter(Objects::nonNull)
                     .map(resource -> resource.getName()).filter(Objects::nonNull).distinct().collect(Collectors.joining("、")));
@@ -111,8 +148,15 @@ public final class MppParser {
                     if (previous == null || previous.getUniqueID() == null) continue;
                     Map<String, Object> link = new LinkedHashMap<>();
                     link.put("id", previous.getID() == null ? previous.getUniqueID() : previous.getID());
+                    if (previous.getUniqueID() > 0) link.put("uid", previous.getUniqueID());
                     link.put("type", relation.getType().name());
-                    link.put("lagDays", relation.getLag() == null ? 0 : relation.getLag().convertUnits(TimeUnit.DAYS, project.getProjectProperties()).getDuration());
+                    Duration lag = relation.getLag();
+                    double days = lag == null ? 0 : lag.convertUnits(TimeUnit.DAYS, project.getProjectProperties()).getDuration();
+                    if (Double.isFinite(days)) link.put("lagDays", days);
+                    if (lag != null && Double.isFinite(lag.getDuration())) {
+                        link.put("lagValue", lag.getDuration());
+                        link.put("lagUnit", lag.getUnits().name());
+                    }
                     dependencies.add(link);
                 }
                 item.put("dependencies", dependencies);

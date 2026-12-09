@@ -19,6 +19,7 @@ class TaskTableView extends StatefulWidget {
     this.dense = false,
     this.showResources = true,
     this.showNotes = true,
+    this.isEmptyProject = false,
     this.resourceOptions = const [],
     this.resourceFilter,
     this.onResourceFilterChanged,
@@ -38,7 +39,7 @@ class TaskTableView extends StatefulWidget {
   final Set<int> collapsed;
   final ValueChanged<ProjectTask> onToggle, onSelect;
   final int? selectedId;
-  final bool dense, showResources, showNotes;
+  final bool dense, showResources, showNotes, isEmptyProject;
   @override
   State<TaskTableView> createState() => _TaskTableViewState();
 }
@@ -100,7 +101,9 @@ class _TaskTableViewState extends State<TaskTableView> {
                     child: widget.tasks.isEmpty
                         ? Center(
                             child: Text(
-                              '没有符合筛选条件的任务',
+                              widget.isEmptyProject
+                                  ? '没有可显示的任务'
+                                  : '没有符合筛选条件的任务',
                               style: TextStyle(color: palette.muted),
                             ),
                           )

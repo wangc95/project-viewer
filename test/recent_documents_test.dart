@@ -36,6 +36,28 @@ void main() {
     expect(documents.first.progress, 48);
   });
 
+  test(
+    'keeps an empty project in recent history without invented dates',
+    () async {
+      final empty = RecentDocument(
+        path: '/projects/empty.mpp',
+        name: 'empty.mpp',
+        openedAt: DateTime(2026, 6, 1),
+        sizeBytes: 4096,
+        taskCount: 0,
+        progress: 0,
+        start: null,
+        finish: null,
+      );
+      await RecentDocuments.record(empty);
+      final reloaded = (await RecentDocuments.load()).single;
+      expect(reloaded.path, empty.path);
+      expect(reloaded.taskCount, 0);
+      expect(reloaded.start, isNull);
+      expect(reloaded.finish, isNull);
+    },
+  );
+
   test('keeps only the configured number of recent documents', () async {
     for (var i = 0; i < RecentDocuments.limit + 2; i++) {
       await RecentDocuments.record(

@@ -8,6 +8,7 @@ class ProjectTask {
     required this.name,
     required this.start,
     required this.finish,
+    this.uid,
     this.progress = 0,
     this.level = 1,
     this.summary = false,
@@ -20,8 +21,12 @@ class ProjectTask {
     this.baselineStart,
     this.baselineFinish,
     this.dependencies = const [],
+    this.parentUid,
+    this.resourceUids = const [],
   });
   final int id;
+  final int? uid, parentUid;
+  final List<int> resourceUids;
   final String name;
   final DateTime start, finish;
   final int progress, level;
@@ -60,16 +65,48 @@ class TaskDependency {
     required this.id,
     this.type = 'FINISH_START',
     this.lagDays = 0,
+    this.uid,
+    this.lagValue,
+    this.lagUnit,
   });
   final int id;
+  final int? uid;
   final String type;
   final double lagDays;
+  final double? lagValue;
+  final String? lagUnit;
   String get label => switch (type) {
     'START_START' => 'SS',
     'FINISH_FINISH' => 'FF',
     'START_FINISH' => 'SF',
     _ => 'FS',
   };
+}
+
+class ProjectResource {
+  const ProjectResource({
+    required this.uid,
+    required this.id,
+    required this.name,
+  });
+
+  final int uid, id;
+  final String name;
+}
+
+/// A task that can be referenced even when it has no displayable date range.
+class ProjectTaskReference {
+  const ProjectTaskReference({
+    required this.uid,
+    required this.id,
+    required this.name,
+    required this.parentUid,
+    required this.summary,
+  });
+
+  final int uid, id, parentUid;
+  final String name;
+  final bool summary;
 }
 
 class Project {
@@ -79,12 +116,19 @@ class Project {
     this.isDemo = false,
     this.sourceFormat = 'XML',
     this.skippedTasks = 0,
+    this.mppFileType,
+    this.resources = const [],
+    this.taskReferences = const [],
+    this.hasTaskOptions = false,
   });
   final String name;
   final List<ProjectTask> tasks;
-  final bool isDemo;
+  final List<ProjectResource> resources;
+  final List<ProjectTaskReference> taskReferences;
+  final bool isDemo, hasTaskOptions;
   final String sourceFormat;
   final int skippedTasks;
+  final int? mppFileType;
   bool get hasBaseline => isDemo || tasks.any((task) => task.hasBaseline);
   DateTime get start =>
       tasks.map((t) => t.start).reduce((a, b) => a.isBefore(b) ? a : b);
@@ -104,8 +148,47 @@ class Project {
         data['tasks'] is! List) {
       throw const FormatException('本地 MPP 解析结果格式不正确。');
     }
+    final resources = <ProjectResource>[];
+    final resourceUids = <int>{};
+    for (final raw in data['resources'] as List? ?? const []) {
+      if (raw is! Map ||
+          raw['uid'] is! int ||
+          raw['uid'] <= 0 ||
+          raw['id'] is! int ||
+          raw['name'] is! String ||
+          !resourceUids.add(raw['uid'] as int)) {
+        throw const FormatException('MPP 资源内部 ID 或字段无效。');
+      }
+      resources.add(
+        ProjectResource(uid: raw['uid'], id: raw['id'], name: raw['name']),
+      );
+    }
+    final references = <ProjectTaskReference>[];
+    final referenceUids = <int>{};
+    for (final raw in data['taskReferences'] as List? ?? const []) {
+      if (raw is! Map ||
+          raw['uid'] is! int ||
+          raw['uid'] <= 0 ||
+          raw['id'] is! int ||
+          raw['name'] is! String ||
+          raw['summary'] is! bool ||
+          raw['parentUid'] is! int ||
+          raw['parentUid'] < 0 ||
+          !referenceUids.add(raw['uid'] as int)) {
+        throw const FormatException('MPP 任务引用字段无效。');
+      }
+      references.add(
+        ProjectTaskReference(
+          uid: raw['uid'],
+          id: raw['id'],
+          name: raw['name'],
+          parentUid: raw['parentUid'],
+          summary: raw['summary'],
+        ),
+      );
+    }
     final tasks = <ProjectTask>[];
-    final ids = <int>{};
+    final ids = <int>{}, uids = <int>{};
     DateTime date(Object? value) {
       final parsed = value is String ? DateTime.tryParse(value) : null;
       if (parsed == null) throw const FormatException('MPP 任务日期无效。');
@@ -120,6 +203,10 @@ class Project {
       }
       final id = raw['id'] as int;
       if (!ids.add(id)) throw const FormatException('MPP 任务 ID 重复。');
+      final uid = raw['uid'];
+      if (uid != null && (uid is! int || uid < 1 || !uids.add(uid))) {
+        throw const FormatException('MPP 任务内部 ID 无效或重复。');
+      }
       final start = date(raw['start']), finish = date(raw['finish']);
       if (finish.isBefore(start)) {
         throw const FormatException('MPP 任务完成日期早于开始日期。');
@@ -132,8 +219,11 @@ class Project {
         links.add(
           TaskDependency(
             id: link['id'] as int,
+            uid: link['uid'] as int?,
             type: link['type'] as String? ?? 'FINISH_START',
             lagDays: (link['lagDays'] as num?)?.toDouble() ?? 0,
+            lagValue: (link['lagValue'] as num?)?.toDouble(),
+            lagUnit: link['lagUnit'] as String?,
           ),
         );
       }
@@ -149,6 +239,11 @@ class Project {
       tasks.add(
         ProjectTask(
           id: id,
+          uid: uid as int?,
+          parentUid: raw['parentUid'] as int?,
+          resourceUids: List<int>.unmodifiable(
+            (raw['resourceUids'] as List? ?? const []).cast<int>(),
+          ),
           name: raw['name'] as String,
           start: start,
           finish: finish,
@@ -171,14 +266,20 @@ class Project {
         ),
       );
     }
-    if (tasks.isEmpty || tasks.length > 100000) {
+    if ((tasks.isEmpty && data['noDisplayableTasks'] != true) ||
+        tasks.length > 100000) {
       throw const FormatException('MPP 中没有可显示的任务，或任务数量过多。');
     }
     return Project(
       name: fileName,
       tasks: List.unmodifiable(tasks),
       sourceFormat: 'MPP',
+      resources: List.unmodifiable(resources),
+      taskReferences: List.unmodifiable(references),
+      hasTaskOptions:
+          data['resources'] is List && data['taskReferences'] is List,
       skippedTasks: (data['skippedTasks'] as num?)?.toInt() ?? 0,
+      mppFileType: data['mppFileType'] as int?,
     );
   }
 

@@ -15,6 +15,7 @@ void main() {
         'tasks': [
           {
             'id': 3,
+            'uid': 27,
             'name': '实际任务',
             'start': '2026-12-02T08:00',
             'finish': '2026-12-09T17:00',
@@ -32,18 +33,28 @@ void main() {
       '实际.mpp',
     );
     expect(project.sourceFormat, 'MPP');
+    expect(project.tasks.single.uid, 27);
     expect(project.tasks.single.duration, '5 天');
     expect(project.tasks.single.predecessor, '1SS');
     expect(project.tasks.single.links.single.lagDays, 2);
     expect(project.hasBaseline, isTrue);
     expect(project.progress, 65);
   });
-  test('rejects invalid schema, duplicates and empty tasks', () {
+  test('rejects invalid schema or an unexplained empty task list', () {
     expect(() => Project.fromMppJson('{}', 'bad.mpp'), throwsFormatException);
     expect(
       () => Project.fromMppJson('{"schemaVersion":1,"tasks":[]}', 'empty.mpp'),
       throwsFormatException,
     );
+  });
+  test('accepts a valid MPP with no displayable tasks', () {
+    final project = Project.fromMppJson(
+      '{"schemaVersion":1,"mppFileType":14,"tasks":[],"noDisplayableTasks":true}',
+      'empty.mpp',
+    );
+    expect(project.tasks, isEmpty);
+    expect(project.mppFileType, 14);
+    expect(project.progress, 0);
   });
   test('rejects empty, unsupported and fake MPP input', () async {
     await expectLater(

@@ -20,8 +20,7 @@ class RecentDocument {
   final int sizeBytes;
   final int taskCount;
   final int progress;
-  final DateTime start;
-  final DateTime finish;
+  final DateTime? start, finish;
 
   Map<String, Object> toJson() => {
     'path': path,
@@ -30,8 +29,8 @@ class RecentDocument {
     'sizeBytes': sizeBytes,
     'taskCount': taskCount,
     'progress': progress,
-    'start': start.toIso8601String(),
-    'finish': finish.toIso8601String(),
+    if (start != null) 'start': start!.toIso8601String(),
+    if (finish != null) 'finish': finish!.toIso8601String(),
   };
 
   factory RecentDocument.fromJson(Map<String, dynamic> json) => RecentDocument(
@@ -41,8 +40,8 @@ class RecentDocument {
     sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
     taskCount: (json['taskCount'] as num?)?.toInt() ?? 0,
     progress: (json['progress'] as num?)?.toInt() ?? 0,
-    start: DateTime.parse(json['start'] as String),
-    finish: DateTime.parse(json['finish'] as String),
+    start: DateTime.tryParse(json['start'] as String? ?? ''),
+    finish: DateTime.tryParse(json['finish'] as String? ?? ''),
   );
 }
 

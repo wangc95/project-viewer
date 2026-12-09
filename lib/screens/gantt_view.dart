@@ -63,10 +63,8 @@ class _GanttViewState extends State<GanttView> {
   void _updateDates() {
     if (identical(_dateTasks, widget.project.tasks)) return;
     _dateTasks = widget.project.tasks;
-    if (_dateTasks!.isNotEmpty) {
-      _start = widget.project.start;
-      _finish = widget.project.finish;
-    }
+    _start = _dateTasks!.isEmpty ? DateTime(2000) : widget.project.start;
+    _finish = _dateTasks!.isEmpty ? _start : widget.project.finish;
   }
 
   @override
@@ -144,7 +142,10 @@ class _GanttViewState extends State<GanttView> {
                             child: Row(
                               children: [
                                 _tableHeader(),
-                                _timelineHeader(chartWidth),
+                                if (widget.project.tasks.isEmpty)
+                                  SizedBox(width: chartWidth)
+                                else
+                                  _timelineHeader(chartWidth),
                               ],
                             ),
                           ),
@@ -191,7 +192,9 @@ class _GanttViewState extends State<GanttView> {
                     child: widget.tasks.isEmpty
                         ? Center(
                             child: Text(
-                              '没有符合筛选条件的任务',
+                              widget.project.tasks.isEmpty
+                                  ? '没有可显示的任务'
+                                  : '没有符合筛选条件的任务',
                               style: TextStyle(color: colors.muted),
                             ),
                           )

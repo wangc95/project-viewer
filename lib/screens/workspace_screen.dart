@@ -5,9 +5,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../models/mpp_task_change.dart';
 import '../models/project.dart';
 import '../models/task_column.dart';
+import '../services/mpp_edit_session.dart';
 import '../widgets/design_system.dart';
+import '../widgets/task_editor_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
 import 'gantt_view.dart';
@@ -196,12 +199,19 @@ class WorkspaceScreen extends StatefulWidget {
     this.showWindowControls = false,
     this.themeMode = ThemeMode.system,
     this.onCycleTheme,
+    this.onTaskChange,
+    this.onTaskDialogChanged,
+    this.writeHint,
+    this.opening = false,
   });
   final Project project;
   final VoidCallback onHome, onPick;
-  final bool showWindowControls;
+  final bool showWindowControls, opening;
   final ThemeMode themeMode;
   final VoidCallback? onCycleTheme;
+  final Future<MppSaveResult> Function(MppTaskChange)? onTaskChange;
+  final ValueChanged<bool>? onTaskDialogChanged;
+  final String? writeHint;
   @override
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
@@ -227,6 +237,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   bool showResources = true, showNotes = true;
   double zoom = 1;
   ProjectTask? selected;
+  bool _taskDialogOpen = false;
+
+  String get _readOnlyReason => widget.writeHint ?? '此项目仅供查看，原文件不会修改。';
 
   @override
   void initState() {
@@ -239,17 +252,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.project, widget.project)) {
       _visibility = TaskVisibilityCache(widget.project);
-      collapsed = const <int>{};
-      selected = null;
-      // Resource names and task IDs belong to the previous project.
-      resourceFilter = null;
-      columnFilters = const {};
-      for (final view in ProjectView.values) {
-        columnWidths[view] = const {};
+      final oldTasks = oldWidget.project.tasks;
+      final updated = widget.project.tasks;
+      if (widget.onTaskChange != null) {
+        final byUid = {for (final task in updated) task.uid: task};
+        final oldSelected = selected;
+        collapsed = Set.unmodifiable([
+          for (final task in oldTasks)
+            if (task.uid != null && collapsed.contains(task.id))
+              if (byUid[task.uid] case final current?) current.id,
+        ]);
+        selected = oldSelected?.uid == null ? null : byUid[oldSelected!.uid];
+        if (oldSelected == null || selected != null) return;
+      } else {
+        collapsed = const <int>{};
+        selected = null;
+        resourceFilter = null;
+        columnFilters = const {};
+        for (final view in ProjectView.values) {
+          columnWidths[view] = const {};
+        }
       }
-      if (scaffoldKey.currentState?.isEndDrawerOpen ?? false) {
-        scaffoldKey.currentState?.closeEndDrawer();
-      }
+      scaffoldKey.currentState?.closeEndDrawer();
     }
   }
 
@@ -315,6 +339,135 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     });
   }
 
+  Future<void> _taskDialog(Future<void> Function() open) async {
+    if (_taskDialogOpen || widget.opening || widget.onTaskChange == null) {
+      return;
+    }
+    _taskDialogOpen = true;
+    final notify = widget.onTaskDialogChanged;
+    notify?.call(true);
+    try {
+      await open();
+    } finally {
+      _taskDialogOpen = false;
+      notify?.call(false);
+    }
+  }
+
+  Future<void> _editTask([ProjectTask? task]) => _taskDialog(() async {
+    if (task != null && task.uid == null) return;
+    final saved = await showTaskEditor(
+      context: context,
+      fileName: widget.project.name,
+      project: widget.project,
+      task: task,
+      onSave: (change) async {
+        try {
+          await widget.onTaskChange!(change);
+          return null;
+        } on MppWriteException catch (error) {
+          return error.message;
+        }
+      },
+    );
+    if (saved == true && mounted) {
+      _showSaved(task == null ? '任务已新增' : '任务已更新');
+    }
+  });
+
+  String? _deleteBlocked(ProjectTask task) {
+    if (task.summary) return '不能删除汇总任务。';
+    if (widget.project.tasks.any(
+      (other) => other.links.any((link) => link.id == task.id),
+    )) {
+      return '此任务仍被后继任务引用，不能删除。';
+    }
+    return null;
+  }
+
+  Future<void> _deleteTask(ProjectTask task) => _taskDialog(() async {
+    final uid = task.uid;
+    if (uid == null || _deleteBlocked(task) != null) return;
+    var saving = false;
+    String? error;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (dialogContext, update) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text('删除任务'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '确定删除「${task.name}」？\n\n'
+                  '保存将替换原 MPP 文件，不会自动创建备份。',
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(error!, style: TextStyle(color: colors.red)),
+                ],
+                if (saving) ...[
+                  const SizedBox(height: 12),
+                  const LinearProgressIndicator(),
+                ],
+              ],
+            ),
+            actions: [
+              LensButton(
+                '取消',
+                onPressed: saving ? null : () => Navigator.pop(dialogContext),
+              ),
+              LensButton(
+                saving ? '正在保存…' : '删除并保存',
+                color: colors.red,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (saving) return;
+                        update(() {
+                          saving = true;
+                          error = null;
+                        });
+                        try {
+                          await widget.onTaskChange!(
+                            MppTaskChange(
+                              operation: MppTaskOperation.delete,
+                              uid: uid,
+                            ),
+                          );
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext, true);
+                          }
+                        } catch (failure) {
+                          if (dialogContext.mounted) {
+                            update(() {
+                              saving = false;
+                              error = failure is MppWriteException
+                                  ? failure.message
+                                  : '无法确认删除结果，请重新打开项目检查。';
+                            });
+                          }
+                        }
+                      },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saved == true && mounted) _showSaved('任务已删除');
+  });
+
+  void _showSaved(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$message并保存到原文件。')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final tasks = visibleTasks;
@@ -326,7 +479,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           _applicationBar(),
           _viewTabs(),
           _toolbar(),
-          if (view == ProjectView.gantt) _readOnlyNotice(),
+          if (view == ProjectView.gantt) _projectNotice(),
           Expanded(
             child: view == ProjectView.gantt
                 ? GanttView(
@@ -352,6 +505,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   )
                 : TaskTableView(
                     tasks: tasks,
+                    isEmptyProject: widget.project.tasks.isEmpty,
                     collapsed: collapsed,
                     onToggle: toggle,
                     onSelect: select,
@@ -408,10 +562,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            LensBadge(
-              '只读',
-              color: colors.text,
-              background: colors.surfaceVariant,
+            Tooltip(
+              message: widget.onTaskChange == null
+                  ? _readOnlyReason
+                  : '保存将替换原 MPP 文件，不会自动创建备份。',
+              child: LensBadge(
+                widget.onTaskChange == null ? '只读' : '可编辑',
+                color: colors.text,
+                background: colors.surfaceVariant,
+              ),
             ),
             if (constraints.maxWidth > 950 && widget.project.isDemo) ...[
               const SizedBox(width: 8),
@@ -540,6 +699,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Widget _toolbar() => LayoutBuilder(
     builder: (context, constraints) => HorizontalBar(
       children: [
+        if (widget.onTaskChange != null) ...[
+          LensButton(
+            '新增任务',
+            icon: Icons.add_rounded,
+            primary: true,
+            onPressed: widget.opening ? null : () => _editTask(),
+          ),
+          const SizedBox(width: 8),
+        ],
         if (view == ProjectView.table) ...[
           SearchBox(
             hint: '搜索任务名称…',
@@ -815,35 +983,41 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     ),
   );
 
-  Widget _readOnlyNotice() => Container(
-    height: 34,
-    color: colors.warningBackground,
-    padding: const EdgeInsets.symmetric(horizontal: 20),
-    child: Row(
-      children: [
-        Icon(Icons.info_outline_rounded, size: 14, color: colors.amber),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            '当前以只读模式查看，源文件未被修改。关键路径共 ${_visibility.criticalCount} 个任务。',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: colors.warningText),
+  Widget _projectNotice() {
+    final editable = widget.onTaskChange != null;
+    return Container(
+      height: 34,
+      color: colors.warningBackground,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline_rounded, size: 14, color: colors.amber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${editable ? '保存将替换原 MPP，不会自动备份。' : '当前以只读模式查看。'}'
+              '关键路径共 ${_visibility.criticalCount} 个任务。',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: colors.warningText),
+            ),
           ),
-        ),
-        TextButton(
-          onPressed: () => showInformation(
-            context,
-            '只读模式',
-            '你可以切换视图、搜索、筛选与导出任务数据。\n\n所有操作均不会修改原始项目文件。',
+          TextButton(
+            onPressed: () => showInformation(
+              context,
+              editable ? 'MPP 原文件保存' : '只读模式',
+              editable
+                  ? '新增、编辑和删除任务时，只有确认保存才会替换原 MPP 文件，不会自动创建备份。'
+                  : _readOnlyReason,
+            ),
+            child: Text(
+              editable ? '保存说明 ›' : '只读说明 ›',
+              style: TextStyle(fontSize: 11, color: colors.warningText),
+            ),
           ),
-          child: Text(
-            '了解只读限制 ›',
-            style: TextStyle(fontSize: 11, color: colors.warningText),
-          ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _statusBar(List<ProjectTask> tasks) => HorizontalBar(
     height: 36,
@@ -875,13 +1049,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       Text(
         view == ProjectView.gantt
             ? '缩放 ${(zoom * 100).round()}% · 每周 ${(zoom * 40).round()}px'
+            : widget.project.tasks.isEmpty
+            ? '暂无任务日期'
             : '${dateLabel(_visibility.start)} — ${dateLabel(_visibility.finish)}',
         style: TextStyle(fontSize: 11, color: colors.muted),
       ),
-      const SizedBox(width: 20),
-      Icon(Icons.lock_outline_rounded, size: 11, color: colors.muted),
-      const SizedBox(width: 4),
-      Text('只读', style: TextStyle(fontSize: 11, color: colors.muted)),
+      if (widget.onTaskChange == null) ...[
+        const SizedBox(width: 20),
+        Icon(Icons.lock_outline_rounded, size: 11, color: colors.muted),
+        const SizedBox(width: 4),
+        Text('只读', style: TextStyle(fontSize: 11, color: colors.muted)),
+      ],
     ],
   );
 
@@ -998,6 +1176,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     Icons.event_available_outlined,
                   ),
                   _detailRow('计划工期', task.duration, Icons.schedule_outlined),
+                  if (task.parentUid != null && !task.summary)
+                    _detailRow(
+                      '所属汇总任务',
+                      _parentLabel(task.parentUid!),
+                      Icons.folder_outlined,
+                    ),
                   _detailRow(
                     '前置任务',
                     task.predecessor.isEmpty ? '无' : task.predecessor,
@@ -1034,24 +1218,58 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             ),
           ),
-          Padding(
-            padding: EdgeInsets.all(20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.lock_outline, size: 13, color: colors.muted),
-                SizedBox(width: 6),
-                Text(
-                  '只读模式 · 原始文件保持不变',
-                  style: TextStyle(fontSize: 11, color: colors.muted),
-                ),
-              ],
+          if (widget.onTaskChange != null && task.uid != null) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Tooltip(
+                    message: _deleteBlocked(task) ?? '删除任务并保存到原文件',
+                    child: LensButton(
+                      '删除任务',
+                      icon: Icons.delete_outline_rounded,
+                      color: colors.red,
+                      onPressed: widget.opening || _deleteBlocked(task) != null
+                          ? null
+                          : () => _deleteTask(task),
+                    ),
+                  ),
+                  LensButton(
+                    '编辑任务',
+                    icon: Icons.edit_outlined,
+                    primary: true,
+                    onPressed: widget.opening ? null : () => _editTask(task),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ] else
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                _readOnlyReason,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: colors.muted),
+              ),
+            ),
         ],
       ),
     ),
   );
+
+  String _parentLabel(int uid) {
+    if (uid == 0) return '顶层（无上级）';
+    final parent = widget.project.taskReferences
+        .where((item) => item.uid == uid)
+        .firstOrNull;
+    return parent == null
+        ? '未显示的汇总任务（UID $uid）'
+        : '${parent.name}（ID ${parent.id}）';
+  }
 
   Widget _detailRow(String label, String value, IconData icon) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 10),

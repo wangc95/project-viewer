@@ -76,6 +76,7 @@ class GanttDependencyIndex {
     double rowHeight = 34,
   }) {
     final rows = {for (var i = 0; i < tasks.length; i++) tasks[i].id: i};
+    final uidRows = {for (var i = 0; i < tasks.length; i++) ?tasks[i].uid: i};
     final edges = <GanttDependencyGeometry>[];
     double x(ProjectTask task, bool finish) =>
         (finish
@@ -86,10 +87,10 @@ class GanttDependencyIndex {
         weekWidth;
     for (var i = 0; i < tasks.length; i++) {
       final task = tasks[i];
-      if (task.summary) continue;
       for (final link in task.links) {
-        final previous = rows[link.id];
-        if (previous == null || tasks[previous].summary) continue;
+        final uid = link.uid;
+        final previous = uid == null ? rows[link.id] : uidRows[uid];
+        if (previous == null || previous == i) continue;
         final source = tasks[previous];
         final fromStart =
             link.type == 'START_START' || link.type == 'START_FINISH';

@@ -97,40 +97,38 @@ void main() {
     },
   );
 
-  test(
-    'unknown and summary endpoints are omitted, predecessors still work',
-    () {
-      final predecessor = ProjectTask(
-        id: 3,
-        name: 'Fallback predecessor',
-        start: start,
-        finish: start,
-        predecessor: '1, 999',
-      );
-      final index = GanttDependencyIndex(
-        tasks: [
-          task(1),
-          task(2, summary: true),
-          predecessor,
-          task(4, links: const [TaskDependency(id: 2)]),
-          task(5, summary: true, links: const [TaskDependency(id: 1)]),
-        ],
+  test('summary endpoints are drawn and unknown predecessors are omitted', () {
+    final predecessor = ProjectTask(
+      id: 3,
+      name: 'Fallback predecessor',
+      start: start,
+      finish: start,
+      predecessor: '1, 999',
+    );
+    final index = GanttDependencyIndex(
+      tasks: [
+        task(1),
+        task(2, summary: true),
+        predecessor,
+        task(4, links: const [TaskDependency(id: 2)]),
+        task(5, summary: true, links: const [TaskDependency(id: 1)]),
+      ],
+      start: start,
+      weekWidth: 70,
+    );
+    expect(
+      index.edges.map((edge) => (edge.sourceId, edge.targetId)),
+      unorderedEquals([(1, 3), (2, 4), (1, 5)]),
+    );
+    expect(
+      GanttDependencyIndex(
+        tasks: [],
         start: start,
         weekWidth: 70,
-      );
-      expect(index.edges.length, 1);
-      expect(index.edges.single.sourceId, 1);
-      expect(index.edges.single.targetId, 3);
-      expect(
-        GanttDependencyIndex(
-          tasks: [],
-          start: start,
-          weekWidth: 70,
-        ).query(const Rect.fromLTWH(0, 0, 100, 100)),
-        isEmpty,
-      );
-    },
-  );
+      ).query(const Rect.fromLTWH(0, 0, 100, 100)),
+      isEmpty,
+    );
+  });
 
   test(
     'route crossing the viewport survives with both endpoints offscreen',

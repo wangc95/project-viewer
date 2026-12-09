@@ -26,6 +26,7 @@ class MppParserTest {
     @Test void retainsHierarchyProgressAndSavedBaseline() throws Exception {
         var tasks = tasks("baseline.mpp");
         assertEquals(14, tasks.size());
+        assertInstanceOf(Integer.class, tasks.get(0).get("uid"));
         assertEquals(true, tasks.get(0).get("summary"));
         assertEquals(2, tasks.get(1).get("level"));
         assertEquals(100, tasks.get(1).get("progress"));
