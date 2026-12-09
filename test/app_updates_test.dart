@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:project_viewer/services/app_updates.dart';
 
+import 'support/app_updates.dart';
+
 Map<String, Object?> releaseData({String version = '0.0.10'}) {
   final names = [
     'projectviewer_${version}_amd64.deb',
@@ -132,16 +134,13 @@ void main() {
         expect(release.version, '0.0.10');
         expect(release.asset.name, entry.value);
         expect(release.target, entry.key);
-        expect(
-          release.checksumAsset.name,
-          switch (entry.key) {
-            UpdateTarget.windowsInstaller ||
-            UpdateTarget.windowsPortable => 'SHA256SUMS-windows-x64.txt',
-            UpdateTarget.macosPortable ||
-            UpdateTarget.macosApplications => 'SHA256SUMS-macos-arm64.txt',
-            _ => 'SHA256SUMS',
-          },
-        );
+        expect(release.checksumAsset.name, switch (entry.key) {
+          UpdateTarget.windowsInstaller ||
+          UpdateTarget.windowsPortable => 'SHA256SUMS-windows-x64.txt',
+          UpdateTarget.macosPortable ||
+          UpdateTarget.macosApplications => 'SHA256SUMS-macos-arm64.txt',
+          _ => 'SHA256SUMS',
+        });
       }
     });
 
@@ -235,10 +234,7 @@ void main() {
         )!;
         final suffix = entry.key == 'arm64' ? 'arm64' : 'x64';
         expect(release.asset.name, 'ProjectViewer-0.0.10-macos-$suffix.dmg');
-        expect(
-          release.checksumAsset.name,
-          'SHA256SUMS-macos-$suffix.txt',
-        );
+        expect(release.checksumAsset.name, 'SHA256SUMS-macos-$suffix.txt');
       }
     });
 
@@ -258,7 +254,8 @@ void main() {
       // the other; the failing lookup surfaces as a missing-asset error.
       final data = releaseData();
       (data['assets'] as List).removeWhere(
-        (item) => (item as Map)['name'] == 'ProjectViewer-0.0.10-macos-arm64.dmg',
+        (item) =>
+            (item as Map)['name'] == 'ProjectViewer-0.0.10-macos-arm64.dmg',
       );
       expect(
         () => GitHubUpdateService.parseRelease(
@@ -279,6 +276,46 @@ void main() {
         )!.asset.name,
         'ProjectViewer-0.0.10-macos-x64.dmg',
       );
+    });
+  });
+
+  group('Release notes', () {
+    test('carries the release body into the prompt model', () {
+      final release = GitHubUpdateService.parseRelease(
+        {...releaseData(), 'body': '## 新功能\n- 任务编辑\n- 修复打包\n'},
+        '0.0.3',
+        UpdateTarget.linuxPortable,
+      )!;
+      expect(release.notes, '## 新功能\n- 任务编辑\n- 修复打包');
+    });
+
+    test('treats a missing body as empty and normalizes CRLF', () {
+      expect(
+        GitHubUpdateService.parseRelease(
+          releaseData(),
+          '0.0.3',
+          UpdateTarget.linuxPortable,
+        )!.notes,
+        isEmpty,
+      );
+      expect(
+        GitHubUpdateService.parseRelease(
+          {...releaseData(), 'body': '第一行\r\n第二行'},
+          '0.0.3',
+          UpdateTarget.linuxPortable,
+        )!.notes,
+        '第一行\n第二行',
+      );
+    });
+
+    test('bounds very long notes instead of deferring to the UI', () {
+      final notes = GitHubUpdateService.parseRelease(
+        {...releaseData(), 'body': 'x' * 20000},
+        '0.0.3',
+        UpdateTarget.linuxPortable,
+      )!.notes;
+      expect(notes.length, 8001);
+      expect(notes.endsWith('…'), isTrue);
     });
   });
 
@@ -340,7 +377,10 @@ void main() {
   group('Update controller', () {
     test('initializes once and preserves installer feedback', () async {
       final service = FakeService()..previousResult = '上次更新失败，已恢复原版本。';
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       await Future.wait([controller.initialize(), controller.initialize()]);
       expect(controller.version, '0.0.3');
@@ -351,7 +391,10 @@ void main() {
 
     test('guards parallel checks and permits a retry after failure', () async {
       final service = FakeService()..pending = Completer<UpdateRelease?>();
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       final first = controller.check();
       await Future<void>.delayed(Duration.zero);
@@ -371,7 +414,10 @@ void main() {
 
     test('downloads only on request and tracks progress and handoff', () async {
       final service = FakeService()..pendingInstall = Completer<void>();
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       await controller.initialize();
       expect(service.installs, 0);
@@ -392,7 +438,10 @@ void main() {
       'keeps release available after installation fails for retry',
       () async {
         final service = FakeService();
-        final controller = UpdateController(service: service);
+        final controller = UpdateController(
+          service: service,
+          ignoredStore: MemoryIgnoredUpdateStore(),
+        );
         addTearDown(controller.dispose);
         await controller.initialize();
         service.error = const UpdateException('校验失败');
@@ -409,7 +458,10 @@ void main() {
 
     test('does not notify after disposal during a request', () async {
       final service = FakeService()..pending = Completer<UpdateRelease?>();
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       final check = controller.check();
       await Future<void>.delayed(Duration.zero);
       controller.dispose();
@@ -424,7 +476,10 @@ void main() {
         final service = FakeService()
           ..previousResult = '已恢复原版本'
           ..error = const UpdateException('网络中断');
-        final controller = UpdateController(service: service);
+        final controller = UpdateController(
+          service: service,
+          ignoredStore: MemoryIgnoredUpdateStore(),
+        );
         addTearDown(controller.dispose);
         await controller.initialize();
         expect(controller.message, contains('已恢复原版本'));
@@ -437,7 +492,10 @@ void main() {
 
     test('blocks manual checks while reading startup version', () async {
       final service = FakeService()..pendingVersion = Completer<String>();
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       final startup = controller.initialize();
       expect(controller.busy, isTrue);
@@ -450,7 +508,10 @@ void main() {
 
     test('refreshes stale assets before retrying a failed download', () async {
       final service = FakeService();
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       await controller.initialize();
       service.error = const UpdateException('下载失败');
@@ -468,11 +529,90 @@ void main() {
 
     test('unsupported targets do not request updates', () async {
       final service = FakeService()..supported = false;
-      final controller = UpdateController(service: service);
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: MemoryIgnoredUpdateStore(),
+      );
       addTearDown(controller.dispose);
       await controller.initialize();
       expect(controller.stage, UpdateStage.unsupported);
       expect(service.checks, 0);
     });
+
+    test('prompts once, then honors a remembered skip', () async {
+      final store = MemoryIgnoredUpdateStore();
+      final service = FakeService();
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: store,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      expect(controller.promptsUpdate, isTrue);
+      expect(controller.ignoredVersionLoaded, isTrue);
+      expect(controller.isIgnored('0.0.10'), isFalse);
+
+      await controller.ignore();
+      expect(controller.promptsUpdate, isFalse);
+      expect(controller.isIgnored('0.0.10'), isTrue);
+      expect(store.version, '0.0.10');
+
+      // A new launch reads the skip before deciding whether to prompt.
+      final relaunched = UpdateController(
+        service: FakeService(),
+        ignoredStore: store,
+      );
+      addTearDown(relaunched.dispose);
+      await relaunched.initialize();
+      expect(relaunched.ignoredVersion, '0.0.10');
+      expect(relaunched.promptsUpdate, isFalse);
+      // The release stays selectable for an explicit check.
+      expect(relaunched.release?.version, '0.0.10');
+    });
+
+    test(
+      'a newer release prompts again after an older one was skipped',
+      () async {
+        final store = MemoryIgnoredUpdateStore('0.0.10');
+        final service = FakeService()
+          ..available = GitHubUpdateService.parseRelease(
+            releaseData(version: '0.0.11'),
+            '0.0.3',
+            UpdateTarget.linuxPortable,
+          );
+        final controller = UpdateController(
+          service: service,
+          ignoredStore: store,
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        expect(controller.ignoredVersion, '0.0.10');
+        expect(controller.release!.version, '0.0.11');
+        expect(controller.promptsUpdate, isTrue);
+      },
+    );
+
+    test('unreadable skip storage still allows prompting', () async {
+      final service = FakeService();
+      final controller = UpdateController(
+        service: service,
+        ignoredStore: _FailingIgnoredStore(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      expect(controller.ignoredVersionLoaded, isTrue);
+      expect(controller.promptsUpdate, isTrue);
+      // A failed write must not block the in-session skip.
+      await controller.ignore();
+      expect(controller.promptsUpdate, isFalse);
+    });
   });
+}
+
+class _FailingIgnoredStore implements IgnoredUpdateStore {
+  @override
+  Future<String?> read() async => throw StateError('unavailable');
+
+  @override
+  Future<void> write(String version) async => throw StateError('unavailable');
 }

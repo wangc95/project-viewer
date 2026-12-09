@@ -2,9 +2,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:project_viewer/services/app_updates.dart';
 
 UpdateController createTestUpdateController() {
-  final controller = UpdateController(service: _NoIoUpdateService());
+  final controller = UpdateController(
+    service: _NoIoUpdateService(),
+    ignoredStore: MemoryIgnoredUpdateStore(),
+  );
   addTearDown(controller.dispose);
   return controller;
+}
+
+/// In-memory stand-in for the preference-backed skip list. Widget tests have
+/// no plugin channel, so the real store would never resolve.
+class MemoryIgnoredUpdateStore implements IgnoredUpdateStore {
+  MemoryIgnoredUpdateStore([this.version]);
+
+  String? version;
+  int writes = 0;
+
+  @override
+  Future<String?> read() async => version;
+
+  @override
+  Future<void> write(String value) async {
+    version = value;
+    writes++;
+  }
 }
 
 class _NoIoUpdateService implements UpdateService {

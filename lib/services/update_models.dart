@@ -41,9 +41,13 @@ class UpdateRelease {
     required this.asset,
     required this.checksumAsset,
     required this.target,
+    this.notes = '',
   });
 
   final String version;
+
+  /// Release description from GitHub, shown before the user decides to update.
+  final String notes;
   final UpdateAsset asset;
   final UpdateAsset checksumAsset;
   final UpdateTarget target;

@@ -28,7 +28,7 @@ class WelcomeScreen extends StatefulWidget {
     this.version,
     this.updateController,
     this.onCheckForUpdates,
-    this.onInstallUpdate,
+    this.onShowUpdate,
   });
   final VoidCallback onOpenDemo, onPick;
   final Future<void> Function(Uint8List, String) onDrop;
@@ -41,7 +41,7 @@ class WelcomeScreen extends StatefulWidget {
   final VoidCallback? onCycleTheme, onSettings;
   final String? version;
   final UpdateController? updateController;
-  final VoidCallback? onCheckForUpdates, onInstallUpdate;
+  final VoidCallback? onCheckForUpdates, onShowUpdate;
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
@@ -129,7 +129,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     final progress = updates?.progress;
     final label = switch (stage) {
       UpdateStage.checking => '检查中…',
-      UpdateStage.available => '下载更新',
+      UpdateStage.available => '查看更新',
       UpdateStage.downloading =>
         progress == null
             ? '下载中…'
@@ -139,7 +139,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       UpdateStage.unsupported => '暂不支持更新',
       UpdateStage.idle => '检查更新',
     };
-    final canInstall =
+    // An available release always opens the prompt so its notes stay visible;
+    // installation happens from the dialog, not from this footer button.
+    final showRelease =
         release != null &&
         (stage == UpdateStage.available || stage == UpdateStage.error);
     return Container(
@@ -161,7 +163,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             key: const ValueKey('app-version'),
             style: TextStyle(fontSize: 11, color: colors.muted),
           ),
-          if (release != null)
+          if (release != null && showRelease)
             Text(
               '新版本 v${release.version.replaceFirst(RegExp(r"^[vV]"), "")}',
               style: TextStyle(fontSize: 11, color: colors.primary),
@@ -198,8 +200,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       !updates.supported ||
                       (updates.version.isEmpty && stage == UpdateStage.idle)
                   ? null
-                  : canInstall
-                  ? widget.onInstallUpdate
+                  : showRelease
+                  ? widget.onShowUpdate
                   : widget.onCheckForUpdates,
             ),
         ],

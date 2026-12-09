@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:pub_semver/pub_semver.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'update_backend.dart' as platform;
 import 'update_models.dart';
@@ -179,6 +180,7 @@ class GitHubUpdateService implements UpdateService {
 
     return UpdateRelease(
       version: version,
+      notes: _releaseNotes(data['body']),
       asset: findAsset(packageName),
       checksumAsset: findAsset(checksumName),
       target: target,
@@ -214,14 +216,53 @@ String _macosArch(String? architecture) => switch (architecture) {
   _ => throw const UpdateException('无法确定 macOS 处理器架构，请手动下载安装包。'),
 };
 
+/// Release bodies come from a remote response, so bound their length and
+/// normalize line endings before the prompt renders them as plain text.
+String _releaseNotes(Object? body) {
+  if (body is! String) return '';
+  const maxLength = 8000;
+  final text = body.replaceAll('\r\n', '\n').trim();
+  return text.length <= maxLength ? text : '${text.substring(0, maxLength)}…';
+}
+
+/// Durable "skip this release" choice. Injectable so tests and unsupported
+/// platforms never need the preference plugin.
+abstract class IgnoredUpdateStore {
+  Future<String?> read();
+  Future<void> write(String version);
+}
+
+class PreferencesIgnoredUpdateStore implements IgnoredUpdateStore {
+  const PreferencesIgnoredUpdateStore();
+
+  /// Version the user chose to skip; it stays quiet on later launches until a
+  /// newer release appears.
+  static const key = 'ignored_update_version_v1';
+
+  @override
+  Future<String?> read() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getString(key);
+  }
+
+  @override
+  Future<void> write(String version) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(key, version);
+  }
+}
+
 class UpdateController extends ChangeNotifier {
-  UpdateController({UpdateService? service})
-    : _service = service ?? GitHubUpdateService();
+  UpdateController({UpdateService? service, IgnoredUpdateStore? ignoredStore})
+    : _service = service ?? GitHubUpdateService(),
+      _ignoredStore = ignoredStore ?? const PreferencesIgnoredUpdateStore();
 
   final UpdateService _service;
+  final IgnoredUpdateStore _ignoredStore;
   String version = '';
   UpdateStage stage = UpdateStage.idle;
   UpdateRelease? release;
+  String? ignoredVersion;
   String? _message;
   String? _installResult;
   String? get message {
@@ -241,6 +282,32 @@ class UpdateController extends ChangeNotifier {
     _ => false,
   };
 
+  /// True once the skipped version has been read, including a failed or empty
+  /// read. Automatic prompts wait for it so a stored skip is never ignored.
+  bool ignoredVersionLoaded = false;
+
+  /// Whether an update deserves a prompt without the user asking again.
+  bool get promptsUpdate =>
+      release != null &&
+      stage == UpdateStage.available &&
+      ignoredVersion != release!.version;
+
+  bool isIgnored(String version) => ignoredVersion == version;
+
+  /// Remembers the skipped version so the startup prompt does not repeat it.
+  Future<void> ignore() async {
+    final available = release;
+    if (_disposed || available == null) return;
+    ignoredVersion = available.version;
+    _changed();
+    try {
+      await _ignoredStore.write(available.version);
+    } catch (_) {
+      // Skipping is best effort: the prompt stays closed for this session even
+      // when the preference cannot be stored.
+    }
+  }
+
   Future<void> initialize() => _initialization ??= _initialize();
 
   Future<void> _initialize() async {
@@ -258,6 +325,7 @@ class UpdateController extends ChangeNotifier {
       } catch (_) {
         // An unreadable previous result must not prevent a new check.
       }
+      await _loadIgnoredVersion();
       if (_disposed) return;
       stage = UpdateStage.idle;
       await check();
@@ -266,6 +334,21 @@ class UpdateController extends ChangeNotifier {
       stage = supported ? UpdateStage.error : UpdateStage.unsupported;
       _message = _errorMessage(error, '无法读取当前应用版本，请重新启动后重试。');
       _changed();
+    }
+  }
+
+  Future<void> _loadIgnoredVersion() async {
+    try {
+      final ignored = await _ignoredStore.read();
+      if (_disposed) return;
+      if (ignored != null && ignored.isNotEmpty) ignoredVersion = ignored;
+    } catch (_) {
+      // A missing preference store only means skipped versions prompt again.
+    } finally {
+      if (!_disposed) {
+        ignoredVersionLoaded = true;
+        _changed();
+      }
     }
   }
 

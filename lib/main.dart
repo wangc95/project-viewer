@@ -21,6 +21,7 @@ import 'screens/welcome_screen.dart';
 import 'screens/workspace_screen.dart';
 import 'widgets/design_system.dart';
 import 'widgets/mpp_writer_settings_dialog.dart';
+import 'widgets/update_prompt_dialog.dart';
 import 'widgets/window_controls.dart';
 
 String _mppFingerprint(Uint8List bytes) => sha256.convert(bytes).toString();
@@ -105,6 +106,7 @@ class _ProjectHomeState extends State<ProjectHome> {
   late final _darkDocumentTheme = lensTheme(brightness: Brightness.dark);
   Future<void> _pendingOpens = Future<void>.value();
   late UpdateController _updates;
+  bool _updatePromptOpen = false;
 
   @override
   void initState() {
@@ -113,7 +115,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     // History and file I/O should not compete with the welcome page's first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(_updates.initialize());
+      unawaited(_startUpdates());
       unawaited(_afterFirstFrame());
     });
   }
@@ -125,8 +127,40 @@ class _ProjectHomeState extends State<ProjectHome> {
       if (oldWidget.updateController == null) _updates.dispose();
       _updates = widget.updateController ?? UpdateController();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_updates.initialize());
+        if (mounted) unawaited(_startUpdates());
       });
+    }
+  }
+
+  Future<void> _startUpdates() async {
+    final updates = _updates;
+    await updates.initialize();
+    if (!mounted || updates != _updates) return;
+    // The startup check stays silent unless a prompt is warranted.
+    await _promptUpdate();
+  }
+
+  /// Shows the update prompt for the current release, unless the user already
+  /// dismissed it or skipped this version. The startup prompt waits for the
+  /// welcome page; a manual request may open over the workspace.
+  Future<void> _promptUpdate({bool manual = false}) async {
+    final updates = _updates;
+    final release = updates.release;
+    if (!mounted || release == null || _updatePromptOpen) return;
+    if (!manual && (!updates.promptsUpdate || project != null || busy)) return;
+    if (updates.stage == UpdateStage.downloading ||
+        updates.stage == UpdateStage.installing) {
+      return;
+    }
+    _updatePromptOpen = true;
+    try {
+      await showUpdatePrompt(
+        context: context,
+        controller: updates,
+        release: release,
+      );
+    } finally {
+      _updatePromptOpen = false;
     }
   }
 
@@ -135,10 +169,19 @@ class _ProjectHomeState extends State<ProjectHome> {
     final updates = _updates;
     await updates.check();
     if (!mounted || updates != _updates) return;
-    if (updates.stage == UpdateStage.idle) {
-      showInformation(context, '检查更新', '当前已是最新版本。');
-    } else if (updates.stage == UpdateStage.error) {
-      showInformation(context, '检查更新失败', updates.message ?? '暂时无法检查更新，请稍后重试。');
+    switch (updates.stage) {
+      case UpdateStage.available:
+        await _promptUpdate(manual: true);
+      case UpdateStage.idle:
+        showInformation(context, '检查更新', '当前已是最新版本。');
+      case UpdateStage.error:
+        showInformation(
+          context,
+          '检查更新失败',
+          updates.message ?? '暂时无法检查更新，请稍后重试。',
+        );
+      default:
+        break;
     }
   }
 
@@ -411,7 +454,7 @@ class _ProjectHomeState extends State<ProjectHome> {
           ? WelcomeScreen(
               updateController: _updates,
               onCheckForUpdates: () => unawaited(_checkForUpdates()),
-              onInstallUpdate: () => unawaited(_updates.install()),
+              onShowUpdate: () => unawaited(_promptUpdate(manual: true)),
               busy: busy,
               settingsOpen: _projectModalClosed != null,
               onSettings: ProjectImporter.supportsMpp

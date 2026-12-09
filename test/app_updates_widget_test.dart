@@ -7,6 +7,8 @@ import 'package:project_viewer/screens/welcome_screen.dart';
 import 'package:project_viewer/services/app_updates.dart';
 import 'package:project_viewer/widgets/design_system.dart';
 
+import 'support/app_updates.dart';
+
 class _FakeUpdateService implements UpdateService {
   @override
   bool supported = true;
@@ -58,8 +60,9 @@ class _FakeUpdateService implements UpdateService {
   void dispose() => disposed = true;
 }
 
-UpdateRelease _release() => UpdateRelease(
+UpdateRelease _release({String notes = ''}) => UpdateRelease(
   version: '2.4.0',
+  notes: notes,
   asset: UpdateAsset(
     name: 'update.tar.gz',
     url: Uri.https('example.invalid', '/update.tar.gz'),
@@ -78,12 +81,16 @@ void main() {
     WidgetTester tester,
     _FakeUpdateService service, {
     Size size = const Size(1440, 1018),
+    IgnoredUpdateStore? ignoredStore,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = UpdateController(service: service);
+    final controller = UpdateController(
+      service: service,
+      ignoredStore: ignoredStore ?? MemoryIgnoredUpdateStore(),
+    );
     addTearDown(controller.dispose);
     await tester.pumpWidget(ProjectViewerApp(updateController: controller));
     await tester.pump();
@@ -98,7 +105,10 @@ void main() {
     tester,
   ) async {
     final service = _FakeUpdateService();
-    final controller = UpdateController(service: service);
+    final controller = UpdateController(
+      service: service,
+      ignoredStore: MemoryIgnoredUpdateStore(),
+    );
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
@@ -211,39 +221,80 @@ void main() {
     service.available = _release();
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    expect(find.text('新版本 v2.4.0'), findsOneWidget);
+    // A manual check that finds a release opens the prompt with its notes.
+    expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
+    expect(find.text('忽略本次更新'), findsOneWidget);
     expect(find.text('下载更新'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('startup prompt shows notes and ignoring silences it', (
+    tester,
+  ) async {
+    final store = MemoryIgnoredUpdateStore();
+    final service = _FakeUpdateService()
+      ..available = _release(notes: '新增任务编辑\n修复 macOS 打包');
+    await launch(tester, service, ignoredStore: store);
+    await tester.pumpAndSettle();
+    expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
+    expect(find.text('当前版本 v2.3.4+12'), findsOneWidget);
+    expect(find.text('新增任务编辑\n修复 macOS 打包'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('忽略本次更新'));
+    await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+    expect(store.version, '2.4.0');
+
+    // The next launch keeps quiet about the skipped release.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await launch(tester, service, ignoredStore: store);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('查看更新'), findsOneWidget);
+    // Asking explicitly still opens the prompt.
+    await tester.tap(find.text('查看更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'download immediately installs and survives workspace navigation',
+    'download starts in the prompt and survives workspace navigation',
     (tester) async {
       final service = _FakeUpdateService()
         ..available = _release()
         ..pendingInstall = Completer<void>();
       await launch(tester, service);
       await tester.pumpAndSettle();
-      expect(find.text('新版本 v2.4.0'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
       await tester.tap(find.text('下载更新'));
       await tester.pump();
       expect(service.installs, 1);
-      expect(find.text('下载中…'), findsOneWidget);
-      expect(action(tester).onPressed, isNull);
-      expect(find.byType(AlertDialog), findsNothing);
+      final dialogDownload = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(LensButton, '下载中…'),
+      );
+      expect(dialogDownload, findsOneWidget);
+      expect(tester.widget<LensButton>(dialogDownload).onPressed, isNull);
       service.reportProgress!(.42);
       await tester.pump();
-      expect(find.text('下载中 42%'), findsOneWidget);
+      // One progress caption and one button label inside the prompt, plus the
+      // footer that keeps downloading after the prompt is dismissed.
+      expect(find.text('下载中 42%'), findsNWidgets(3));
       expect(
         tester
-            .widget<CircularProgressIndicator>(
-              find.byType(CircularProgressIndicator),
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
             )
             .value,
         .42,
       );
+      // Closing the prompt leaves the download running in the footer.
+      await tester.tap(find.text('后台下载'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('下载中 42%'), findsOneWidget);
       await tester.tap(find.text('查看示例项目'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('返回欢迎页'));
@@ -261,30 +312,29 @@ void main() {
     },
   );
 
-  testWidgets(
-    'failed installation refreshes release and retries installation',
-    (tester) async {
-      final service = _FakeUpdateService()
-        ..available = _release()
-        ..pendingInstall = Completer<void>();
-      await launch(tester, service);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('下载更新'));
-      await tester.pump();
-      service.pendingInstall!.completeError(const UpdateException('安装失败。'));
-      await tester.pumpAndSettle();
-      expect(find.text('重试'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
-      service.pendingInstall = Completer<void>();
-      await tester.tap(find.text('重试'));
-      await tester.pump();
-      expect(service.installs, 2);
-      expect(service.checks, 2);
-      service.pendingInstall!.complete();
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('failed installation reports in the prompt and can retry', (
+    tester,
+  ) async {
+    final service = _FakeUpdateService()
+      ..available = _release()
+      ..pendingInstall = Completer<void>();
+    await launch(tester, service);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载更新'));
+    await tester.pump();
+    service.pendingInstall!.completeError(const UpdateException('安装失败。'));
+    await tester.pumpAndSettle();
+    expect(find.text('安装失败。'), findsOneWidget);
+    expect(find.text('重试下载'), findsOneWidget);
+    service.pendingInstall = Completer<void>();
+    await tester.tap(find.text('重试下载'));
+    await tester.pump();
+    expect(service.installs, 2);
+    expect(service.checks, 2);
+    service.pendingInstall!.complete();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('unsupported platform disables update while showing version', (
     tester,
@@ -308,9 +358,14 @@ void main() {
       ..installResult = '上次安装未完成，请重试。';
     await launch(tester, service, size: const Size(390, 844));
     await tester.pumpAndSettle();
+    // A rollback note is informational: the prompt still opens, and both the
+    // note and the new version stay visible without blocking the layout.
+    expect(find.text('发现新版本 v2.4.0'), findsOneWidget);
+    expect(find.text('忽略本次更新'), findsOneWidget);
+    expect(find.text('下载更新'), findsOneWidget);
+    await tester.tap(find.text('忽略本次更新'));
+    await tester.pumpAndSettle();
     expect(find.text('更新提示'), findsOneWidget);
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('新版本 v2.4.0'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
