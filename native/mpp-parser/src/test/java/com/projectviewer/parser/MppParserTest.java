@@ -32,6 +32,66 @@ class MppParserTest {
         assertEquals(100, tasks.get(1).get("progress"));
         assertNotNull(tasks.get(1).get("baselineStart"));
     }
+    @Test @SuppressWarnings("unchecked") void retainsResourceMetricsAndOnlySavedTimephasedWork() throws Exception {
+        var project = new org.mpxj.ProjectFile();
+        project.setDefaultCalendar(project.addDefaultBaseCalendar());
+        var resource = project.addResource();
+        resource.setName("Engineer");
+        resource.setType(org.mpxj.ResourceType.WORK);
+        var from = java.time.LocalDateTime.of(2020, 1, 1, 0, 0);
+        var to = java.time.LocalDateTime.of(2030, 1, 1, 0, 0);
+        resource.getAvailability().add(new org.mpxj.Availability(from, to, 50.0));
+        var rates = new org.mpxj.CostRateTable();
+        rates.add(new org.mpxj.CostRateTableEntry(from, to, 0.0,
+                new org.mpxj.Rate(120, org.mpxj.TimeUnit.HOURS)));
+        resource.setCostRateTable(0, rates);
+        var task = project.addTask();
+        task.setName("Design");
+        task.setStart(java.time.LocalDateTime.of(2026, 12, 7, 8, 0));
+        task.setFinish(java.time.LocalDateTime.of(2026, 12, 8, 17, 0));
+        var assignment = task.addResourceAssignment(resource);
+        assignment.setStart(task.getStart());
+        assignment.setFinish(task.getFinish());
+        assignment.setWork(org.mpxj.Duration.getInstance(16, org.mpxj.TimeUnit.HOURS));
+        assignment.setCost(1920.0);
+        var withoutPeriods = (List<Map<String, Object>>) MppParser.projectJson(project).get("assignments");
+        assertFalse(withoutPeriods.get(0).containsKey("periods"));
+        var period = new org.mpxj.TimephasedWork();
+        period.setStart(task.getStart());
+        period.setFinish(task.getFinish());
+        period.setAmountPerHour(org.mpxj.Duration.getInstance(1, org.mpxj.TimeUnit.HOURS));
+        period.setTotalAmount(org.mpxj.Duration.getInstance(16, org.mpxj.TimeUnit.HOURS));
+        assignment.set(org.mpxj.AssignmentField.RAW_TIMEPHASED_PLANNED_WORK, List.of(period));
+        var json = MppParser.projectJson(project);
+        var resources = (List<Map<String, Object>>) json.get("resources");
+        assertEquals(50.0, resources.get(0).get("maxUnits"));
+        assertEquals(120.0, resources.get(0).get("standardRate"));
+        var assignments = (List<Map<String, Object>>) json.get("assignments");
+        assertEquals(16.0, assignments.get(0).get("workHours"));
+        assertEquals(1920.0, assignments.get(0).get("cost"));
+        var periods = (List<Map<String, Object>>) assignments.get(0).get("periods");
+        assertEquals(2, periods.size());
+        assertEquals(8.0, periods.get(0).get("workHours"));
+        assertEquals(8.0, periods.get(1).get("workHours"));
+        // An explicit zero remains known zero rather than unavailable data.
+        period.setAmountPerHour(org.mpxj.Duration.getInstance(0, org.mpxj.TimeUnit.HOURS));
+        periods = (List<Map<String, Object>>) ((List<Map<String, Object>>) MppParser.projectJson(project).get("assignments")).get(0).get("periods");
+        assertEquals(0.0, periods.get(0).get("workHours"));
+    }
+
+    @Test @SuppressWarnings("unchecked") void realResourcesIncludeAssignmentMetrics() throws Exception {
+        var json = MppParser.parse(FIXTURES.resolve("resources.mpp"));
+        var resources = (List<Map<String, Object>>) json.get("resources");
+        var assignments = (List<Map<String, Object>>) json.get("assignments");
+        assertFalse(resources.isEmpty());
+        assertFalse(assignments.isEmpty());
+        assertTrue(resources.stream().anyMatch(r -> r.containsKey("maxUnits")));
+        assertTrue(assignments.stream().anyMatch(a -> a.containsKey("workHours")));
+        for (var assignment : assignments) {
+            assertTrue(resources.stream().anyMatch(r -> r.get("uid").equals(assignment.get("resourceUid"))));
+        }
+    }
+
     @Test void respectsPasswordProtection() {
         assertThrows(Exception.class, () -> tasks("password.mpp"));
     }

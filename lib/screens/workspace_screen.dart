@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mpp_task_change.dart';
 import '../models/project.dart';
+import '../models/resource_usage.dart';
 import '../models/task_column.dart';
 import '../services/mpp_edit_session.dart';
 import '../widgets/design_system.dart';
@@ -14,9 +15,10 @@ import '../widgets/task_editor_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
 import 'gantt_view.dart';
+import 'resource_view.dart';
 import 'task_table_view.dart';
 
-enum ProjectView { gantt, table }
+enum ProjectView { gantt, table, resource }
 
 enum TaskFilter { all, active, done, pending, critical, milestones }
 
@@ -221,6 +223,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
   ProjectView view = ProjectView.gantt;
+  final resourceViewKey = GlobalKey<ResourceViewState>();
   TaskFilter filter = TaskFilter.all;
   Set<int> collapsed = const <int>{};
   final searchController = TextEditingController();
@@ -478,10 +481,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         children: [
           _applicationBar(),
           _viewTabs(),
-          _toolbar(),
+          if (view != ProjectView.resource) _toolbar(),
           if (view == ProjectView.gantt) _projectNotice(),
           Expanded(
-            child: view == ProjectView.gantt
+            child: view == ProjectView.resource
+                ? ResourceView(
+                    key: resourceViewKey,
+                    project: widget.project,
+                    onSelectTask: select,
+                  )
+                : view == ProjectView.gantt
                 ? GanttView(
                     project: widget.project,
                     tasks: tasks,
@@ -524,7 +533,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     showNotes: showNotes,
                   ),
           ),
-          _statusBar(tasks),
+          if (view != ProjectView.resource) _statusBar(tasks),
         ],
       ),
     );
@@ -588,7 +597,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             if (constraints.maxWidth > 700) ...[
               const SizedBox(width: 8),
               LensButton(
-                view == ProjectView.table ? '导出表格' : '导出',
+                view == ProjectView.resource
+                    ? '导出资源表'
+                    : view == ProjectView.table
+                    ? '导出表格'
+                    : '导出',
                 icon: Icons.file_download_outlined,
                 onPressed: _export,
               ),
@@ -631,8 +644,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         children: [
           _tab('甘特图', Icons.view_timeline_outlined, ProjectView.gantt),
           _tab('任务表', Icons.table_chart_outlined, ProjectView.table),
+          _tab('资源', Icons.people_outline, ProjectView.resource),
           for (final tab in [
-            ('资源', Icons.people_outline),
             ('日历', Icons.calendar_month_outlined),
             ('时间线', Icons.timeline_outlined),
             ('报表', Icons.bar_chart_rounded),
@@ -1344,18 +1357,26 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
   Future<void> _export() async {
     try {
-      final bytes = Uint8List.fromList(utf8.encode(projectCsv(visibleTasks)));
+      final isResource = view == ProjectView.resource;
+      final label = isResource ? '资源表' : '任务表';
+      final csv = isResource
+          ? resourceCsv(
+              resourceViewKey.currentState?.rows ??
+                  ResourceUsage(widget.project).rows,
+            )
+          : projectCsv(visibleTasks);
+      final bytes = Uint8List.fromList(utf8.encode(csv));
       final result = await FilePicker.saveFile(
-        dialogTitle: '导出任务表格',
+        dialogTitle: '导出$label',
         fileName:
-            '${widget.project.name.replaceFirst(RegExp(r'\.[^.]+$'), '')}-任务表.csv',
+            '${widget.project.name.replaceFirst(RegExp(r'\.[^.]+$'), '')}-$label.csv',
         mimeType: 'text/csv',
         bytes: bytes,
       );
       if (!mounted || result == null) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('任务表格已导出为 CSV，可使用 Excel 打开。')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$label已导出为 CSV，可使用 Excel 打开。')));
     } catch (error) {
       if (mounted) showInformation(context, '导出失败', '无法保存表格，请检查目标文件夹权限后重试。');
     }

@@ -88,10 +88,53 @@ class ProjectResource {
     required this.uid,
     required this.id,
     required this.name,
+    this.type,
+    this.group,
+    this.materialLabel,
+    this.maxUnits,
+    this.standardRate,
+    this.rateUnit,
+    this.workHours,
+    this.cost,
   });
 
   final int uid, id;
   final String name;
+  final String? type, group, materialLabel, rateUnit;
+  final double? maxUnits, standardRate, workHours, cost;
+}
+
+class ProjectWorkPeriod {
+  const ProjectWorkPeriod({
+    required this.start,
+    required this.finish,
+    required this.workHours,
+    this.capacityHours,
+  });
+
+  final DateTime start, finish;
+  final double workHours;
+  final double? capacityHours;
+}
+
+class ProjectAssignment {
+  const ProjectAssignment({
+    required this.resourceUid,
+    required this.taskUid,
+    this.taskId,
+    this.workHours,
+    this.cost,
+    this.start,
+    this.finish,
+    this.units,
+    this.periods = const [],
+  });
+
+  final int resourceUid, taskUid;
+  final int? taskId;
+  final double? workHours, cost, units;
+  final DateTime? start, finish;
+  final List<ProjectWorkPeriod> periods;
 }
 
 /// A task that can be referenced even when it has no displayable date range.
@@ -120,10 +163,17 @@ class Project {
     this.resources = const [],
     this.taskReferences = const [],
     this.hasTaskOptions = false,
+    this.assignments = const [],
+    this.minutesPerDay = 480,
+    this.minutesPerWeek = 2400,
+    this.currencySymbol,
   });
   final String name;
   final List<ProjectTask> tasks;
   final List<ProjectResource> resources;
+  final List<ProjectAssignment> assignments;
+  final int minutesPerDay, minutesPerWeek;
+  final String? currencySymbol;
   final List<ProjectTaskReference> taskReferences;
   final bool isDemo, hasTaskOptions;
   final String sourceFormat;
@@ -150,6 +200,14 @@ class Project {
     }
     final resources = <ProjectResource>[];
     final resourceUids = <int>{};
+    double? number(Object? value, String label) {
+      if (value == null) return null;
+      if (value is! num || !value.toDouble().isFinite) {
+        throw FormatException('MPP $label 字段无效。');
+      }
+      return value.toDouble();
+    }
+
     for (final raw in data['resources'] as List? ?? const []) {
       if (raw is! Map ||
           raw['uid'] is! int ||
@@ -160,7 +218,19 @@ class Project {
         throw const FormatException('MPP 资源内部 ID 或字段无效。');
       }
       resources.add(
-        ProjectResource(uid: raw['uid'], id: raw['id'], name: raw['name']),
+        ProjectResource(
+          uid: raw['uid'],
+          id: raw['id'],
+          name: raw['name'],
+          type: raw['type'] as String?,
+          group: raw['group'] as String?,
+          materialLabel: raw['materialLabel'] as String?,
+          maxUnits: number(raw['maxUnits'], '资源最大单位'),
+          standardRate: number(raw['standardRate'], '资源标准费率'),
+          rateUnit: raw['rateUnit'] as String?,
+          workHours: number(raw['workHours'], '资源工时'),
+          cost: number(raw['cost'], '资源成本'),
+        ),
       );
     }
     final references = <ProjectTaskReference>[];
@@ -189,11 +259,69 @@ class Project {
     }
     final tasks = <ProjectTask>[];
     final ids = <int>{}, uids = <int>{};
-    DateTime date(Object? value) {
+    final assignments = <ProjectAssignment>[];
+    DateTime parsedDate(Object? value, String label) {
       final parsed = value is String ? DateTime.tryParse(value) : null;
-      if (parsed == null) throw const FormatException('MPP 任务日期无效。');
-      return DateTime(parsed.year, parsed.month, parsed.day);
+      if (parsed == null) throw FormatException('MPP $label 日期无效。');
+      return parsed;
     }
+
+    for (final raw in data['assignments'] as List? ?? const []) {
+      if (raw is! Map ||
+          raw['resourceUid'] is! int ||
+          raw['taskUid'] is! int ||
+          !resourceUids.contains(raw['resourceUid'])) {
+        throw const FormatException('MPP 资源分配引用无效。');
+      }
+      final periods = <ProjectWorkPeriod>[];
+      DateTime? previous;
+      for (final period in raw['periods'] as List? ?? const []) {
+        if (period is! Map) throw const FormatException('MPP 分配时段无效。');
+        final start = parsedDate(period['start'], '分配时段开始');
+        final finish = parsedDate(period['finish'], '分配时段结束');
+        final workHours = number(period['workHours'], '分配时段工时');
+        final capacityHours = number(period['capacityHours'], '分配时段容量');
+        if (!finish.isAfter(start) ||
+            workHours == null ||
+            workHours < 0 ||
+            (capacityHours != null && capacityHours < 0) ||
+            (previous != null && start.isBefore(previous))) {
+          throw const FormatException('MPP 分配时段范围或数值无效。');
+        }
+        periods.add(
+          ProjectWorkPeriod(
+            start: start,
+            finish: finish,
+            workHours: workHours,
+            capacityHours: capacityHours,
+          ),
+        );
+        previous = finish;
+      }
+      final start = raw['start'] == null
+          ? null
+          : parsedDate(raw['start'], '分配开始');
+      final finish = raw['finish'] == null
+          ? null
+          : parsedDate(raw['finish'], '分配完成');
+      if (start != null && finish != null && finish.isBefore(start)) {
+        throw const FormatException('MPP 分配完成日期早于开始日期。');
+      }
+      assignments.add(
+        ProjectAssignment(
+          resourceUid: raw['resourceUid'],
+          taskUid: raw['taskUid'],
+          taskId: raw['taskId'] as int?,
+          workHours: number(raw['workHours'], '分配工时'),
+          cost: number(raw['cost'], '分配成本'),
+          start: start,
+          finish: finish,
+          units: number(raw['units'], '分配单位'),
+          periods: List.unmodifiable(periods),
+        ),
+      );
+    }
+    DateTime date(Object? value) => parsedDate(value, '任务');
 
     for (final raw in data['tasks'] as List) {
       if (raw is! Map<String, dynamic> ||
@@ -275,6 +403,10 @@ class Project {
       tasks: List.unmodifiable(tasks),
       sourceFormat: 'MPP',
       resources: List.unmodifiable(resources),
+      assignments: List.unmodifiable(assignments),
+      minutesPerDay: (data['minutesPerDay'] as num?)?.toInt() ?? 480,
+      minutesPerWeek: (data['minutesPerWeek'] as num?)?.toInt() ?? 2400,
+      currencySymbol: data['currencySymbol'] as String?,
       taskReferences: List.unmodifiable(references),
       hasTaskOptions:
           data['resources'] is List && data['taskReferences'] is List,
@@ -295,20 +427,117 @@ class Project {
             .firstOrNull
             ?.innerText ??
         fallback;
-    final resources = <String, String>{};
-    for (final e in root.descendants.whereType<XmlElement>().where(
-      (e) => e.name.local == 'Resource',
-    )) {
-      resources[value(e, 'UID')] = value(e, 'Name');
+    double? number(XmlElement e, String key) {
+      final parsed = double.tryParse(value(e, key));
+      return parsed != null && parsed.isFinite ? parsed : null;
     }
-    final assigned = <String, List<String>>{};
-    for (final e in root.descendants.whereType<XmlElement>().where(
-      (e) => e.name.local == 'Assignment',
-    )) {
-      final name = resources[value(e, 'ResourceUID')];
-      if (name != null && name.isNotEmpty) {
-        assigned.putIfAbsent(value(e, 'TaskUID'), () => []).add(name);
+
+    double? hours(String text) {
+      final match = RegExp(
+        r'^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$',
+      ).firstMatch(text);
+      if (match == null) return null;
+      double part(int index) => double.tryParse(match.group(index) ?? '') ?? 0;
+      return part(1) * 24 + part(2) + part(3) / 60 + part(4) / 3600;
+    }
+
+    final resourceList = <ProjectResource>[];
+    final resourceElements = root.childElements
+        .where((e) => e.name.local == 'Resources')
+        .firstOrNull;
+    for (final e in resourceElements?.childElements ?? <XmlElement>[]) {
+      final uid = int.tryParse(value(e, 'UID'));
+      if (e.name.local != 'Resource' ||
+          uid == null ||
+          uid <= 0 ||
+          value(e, 'IsNull') == '1') {
+        continue;
       }
+      resourceList.add(
+        ProjectResource(
+          uid: uid,
+          id: int.tryParse(value(e, 'ID')) ?? uid,
+          name: value(e, 'Name'),
+          type: switch (value(e, 'Type')) {
+            '0' => 'material',
+            '1' => 'work',
+            '2' => 'cost',
+            _ => null,
+          },
+          group: value(e, 'Group').isEmpty ? null : value(e, 'Group'),
+          materialLabel: value(e, 'MaterialLabel').isEmpty
+              ? null
+              : value(e, 'MaterialLabel'),
+          maxUnits: number(e, 'MaxUnits') == null
+              ? null
+              : number(e, 'MaxUnits')! * 100,
+          standardRate: number(e, 'StandardRate'),
+          rateUnit: switch (value(e, 'StandardRateFormat')) {
+            '1' => 'min',
+            '2' => 'h',
+            '3' => 'd',
+            '4' => 'w',
+            '5' => 'mo',
+            '7' => 'y',
+            _ => null,
+          },
+          workHours: hours(value(e, 'Work')),
+          cost: number(e, 'Cost'),
+        ),
+      );
+    }
+    final resources = {
+      for (final resource in resourceList) '${resource.uid}': resource.name,
+    };
+    final assigned = <String, List<String>>{};
+    final assignments = <ProjectAssignment>[];
+    final assignmentElements = root.childElements
+        .where((e) => e.name.local == 'Assignments')
+        .firstOrNull;
+    for (final e in assignmentElements?.childElements ?? <XmlElement>[]) {
+      if (e.name.local != 'Assignment') continue;
+      final resourceUid = int.tryParse(value(e, 'ResourceUID'));
+      final taskUid = int.tryParse(value(e, 'TaskUID'));
+      if (resourceUid == null ||
+          taskUid == null ||
+          !resources.containsKey('$resourceUid')) {
+        continue;
+      }
+      final name = resources['$resourceUid'];
+      if (name != null && name.isNotEmpty) {
+        assigned.putIfAbsent('$taskUid', () => []).add(name);
+      }
+      final periods = <ProjectWorkPeriod>[];
+      for (final period in e.childElements.where(
+        (p) => p.name.local == 'TimephasedData' && value(p, 'Type') == '1',
+      )) {
+        final start = DateTime.tryParse(value(period, 'Start'));
+        final finish = DateTime.tryParse(value(period, 'Finish'));
+        final work = hours(value(period, 'Value'));
+        if (start == null ||
+            finish == null ||
+            !finish.isAfter(start) ||
+            work == null ||
+            work < 0) {
+          continue;
+        }
+        periods.add(
+          ProjectWorkPeriod(start: start, finish: finish, workHours: work),
+        );
+      }
+      periods.sort((a, b) => a.start.compareTo(b.start));
+      assignments.add(
+        ProjectAssignment(
+          resourceUid: resourceUid,
+          taskUid: taskUid,
+          workHours: hours(value(e, 'Work')),
+          cost: number(e, 'Cost'),
+          units: number(e, 'Units') == null ? null : number(e, 'Units')! * 100,
+          start: DateTime.tryParse(value(e, 'Start')),
+          finish: DateTime.tryParse(value(e, 'Finish')),
+          periods: List.unmodifiable(periods),
+        ),
+      );
     }
     final tasks = <ProjectTask>[];
     final taskElements = root.childElements
@@ -330,6 +559,13 @@ class Project {
       tasks.add(
         ProjectTask(
           id: int.tryParse(value(e, 'ID', value(e, 'UID'))) ?? tasks.length + 1,
+          uid: int.tryParse(value(e, 'UID')),
+          resourceUids: List.unmodifiable(
+            assignments
+                .where((a) => '${a.taskUid}' == value(e, 'UID'))
+                .map((a) => a.resourceUid)
+                .toSet(),
+          ),
           name: value(e, 'Name'),
           start: DateTime(start.year, start.month, start.day),
           finish: DateTime(finish.year, finish.month, finish.day),
@@ -355,11 +591,86 @@ class Project {
       );
     }
     if (tasks.isEmpty) throw const FormatException('文件中没有包含有效开始和完成日期的任务。');
-    return Project(name: fileName, tasks: List.unmodifiable(tasks));
+    return Project(
+      name: fileName,
+      tasks: List.unmodifiable(tasks),
+      resources: List.unmodifiable(resourceList),
+      assignments: List.unmodifiable(assignments),
+      minutesPerDay: int.tryParse(value(root, 'MinutesPerDay')) ?? 480,
+      minutesPerWeek: int.tryParse(value(root, 'MinutesPerWeek')) ?? 2400,
+      currencySymbol: value(root, 'CurrencySymbol').isEmpty
+          ? null
+          : value(root, 'CurrencySymbol'),
+    );
   }
 
   static Project demo() {
     final origin = DateTime(2026, 3, 2);
+    final resourceNames = [
+      '张涛',
+      '李娜',
+      '王磊',
+      '陈晨',
+      '赵敏',
+      '全部干系人',
+      '项目组',
+      '开发团队',
+    ];
+    final resources = [
+      for (var i = 0; i < resourceNames.length; i++)
+        ProjectResource(
+          uid: i + 1,
+          id: i + 1,
+          name: resourceNames[i],
+          type: 'work',
+          group: i < 5 ? '项目交付组' : '协作团队',
+          maxUnits: 100,
+          standardRate: i < 5 ? 200 : null,
+          rateUnit: 'h',
+        ),
+    ];
+    final sampleAssignments = <ProjectAssignment>[];
+    // Explicit sample work records belong only to the demo project.
+    final records = [
+      (2, 1, 0, 8.0),
+      (3, 2, 7, 8.0),
+      (3, 3, 7, 10.0),
+      (6, 2, 21, 8.0),
+      (7, 3, 28, 8.0),
+      (8, 1, 35, 8.0),
+      (10, 4, 42, 8.0),
+      (10, 5, 42, 8.0),
+      (11, 3, 49, 12.0),
+      (14, 5, 63, 8.0),
+      (15, 2, 70, 8.0),
+      (16, 4, 84, 8.0),
+      (19, 2, 119, 8.0),
+      (20, 3, 126, 8.0),
+      (21, 1, 133, 8.0),
+    ];
+    for (final (taskId, resourceUid, day, dailyWork) in records) {
+      final start = origin.add(Duration(days: day));
+      sampleAssignments.add(
+        ProjectAssignment(
+          resourceUid: resourceUid,
+          taskUid: taskId,
+          taskId: taskId,
+          start: start,
+          finish: start.add(const Duration(days: 5)),
+          workHours: dailyWork * 5,
+          cost: dailyWork * 5 * 200,
+          units: dailyWork / 8 * 100,
+          periods: [
+            for (var i = 0; i < 5; i++)
+              ProjectWorkPeriod(
+                start: start.add(Duration(days: i)),
+                finish: start.add(Duration(days: i + 1)),
+                workHours: dailyWork,
+              ),
+          ],
+        ),
+      );
+    }
     ProjectTask task(
       int id,
       String name,
@@ -374,6 +685,11 @@ class Project {
       String notes = '',
     }) => ProjectTask(
       id: id,
+      uid: id,
+      resourceUids: [
+        for (final r in resources)
+          if (resource.split('、').contains(r.name)) r.uid,
+      ],
       name: name,
       start: origin.add(Duration(days: week * 7 - (milestone ? 3 : 0))),
       finish: origin.add(
@@ -391,6 +707,9 @@ class Project {
     return Project(
       name: '智能制造 MES 上线项目.mpp',
       isDemo: true,
+      resources: List.unmodifiable(resources),
+      assignments: List.unmodifiable(sampleAssignments),
+      currencySymbol: '¥',
       tasks: [
         task(1, '项目启动与规划', 0, 3, 100, summary: true),
         task(2, '项目章程与干系人识别', 0, 1, 100, resource: '张涛', notes: '明确项目目标与交付范围'),
