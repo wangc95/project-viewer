@@ -37,6 +37,13 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('查看示例项目'));
     await tester.pumpAndSettle();
+    expect(find.byType(TaskTableView), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('任务表')).dx,
+      lessThan(tester.getTopLeft(find.text('甘特图')).dx),
+    );
+    await tester.tap(find.text('甘特图'));
+    await tester.pumpAndSettle();
     expect(find.byType(GanttView), findsOneWidget);
     expect(tester.getBottomRight(find.text('正式上线')).dy, lessThan(982));
     expect(tester.takeException(), isNull);

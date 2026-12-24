@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:project_viewer/models/mpp_resource_change.dart';
 import 'package:project_viewer/models/project.dart';
 import 'package:project_viewer/screens/resource_view.dart';
 import 'package:project_viewer/screens/workspace_screen.dart';
@@ -73,10 +74,122 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.resourceUid, isNull);
     expect(state.rows.length, greaterThan(1));
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.textContaining('过度分配').first);
     await tester.pumpAndSettle();
     expect(state.overallocatedOnly, isTrue);
     expect(state.rows.every((row) => row.overloaded), isTrue);
+    expect(find.byType(Switch), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unnamed resources are hidden from resource views and filters', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      project: const Project(
+        name: '命名筛选',
+        tasks: [],
+        resources: [
+          ProjectResource(uid: 1, id: 1, name: '项目资源'),
+          ProjectResource(uid: 2, id: 2, name: ''),
+          ProjectResource(uid: 3, id: 3, name: '   '),
+        ],
+      ),
+    );
+    final state = tester.state<ResourceViewState>(find.byType(ResourceView));
+    expect(state.rows.map((row) => row.resource.uid), [1, 2, 3]);
+    expect(find.text('未命名资源'), findsNWidgets(2));
+
+    await tester.tap(find.text('隐藏未命名'));
+    await tester.pumpAndSettle();
+    expect(state.hideUnnamedResources, isTrue);
+    expect(state.rows.map((row) => row.resource.uid), [1]);
+    expect(find.text('未命名资源'), findsNothing);
+
+    await tester.tap(find.byTooltip('筛选资源'));
+    await tester.pumpAndSettle();
+    expect(find.text('项目资源'), findsNWidgets(2));
+    expect(find.text('全部资源'), findsNWidgets(2));
+    await tester.tapAt(const Offset(1400, 900));
+    await tester.pumpAndSettle();
+
+    for (final view in ['资源使用状况', '资源图表']) {
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+      expect(state.rows.map((row) => row.resource.uid), [1]);
+      expect(find.text('未命名资源'), findsNothing);
+    }
+    expect(find.textContaining('过度分配'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resource manager adds, edits, and batch deletes resources', (
+    tester,
+  ) async {
+    final changes = <MppResourceChange>[];
+    tester.view.physicalSize = const Size(1440, 1018);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lensTheme(),
+        home: Scaffold(
+          body: ResourceView(
+            project: const Project(
+              name: 'manager',
+              tasks: [],
+              resources: [
+                ProjectResource(uid: 1, id: 1, name: '甲'),
+                ProjectResource(uid: 2, id: 2, name: '乙'),
+              ],
+            ),
+            onSelectTask: (_) {},
+            onResourceChange: (change) async {
+              changes.add(change);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新增资源'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.labelText == '资源名称',
+      ),
+      '丙',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(changes.single.operation, MppResourceOperation.add);
+    expect(changes.single.name, '丙');
+
+    await tester.tap(find.byTooltip('编辑资源：甲'));
+    await tester.pumpAndSettle();
+    final nameField = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.decoration?.labelText == '资源名称',
+    );
+    await tester.enterText(nameField, '甲一');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(changes.last.operation, MppResourceOperation.edit);
+    expect(changes.last.uids, [1]);
+    expect(changes.last.name, '甲一');
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.tap(find.byType(Checkbox).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除 2 项'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('解除'), findsNothing);
+    await tester.tap(find.text('删除并保存'));
+    await tester.pumpAndSettle();
+    expect(changes.last.operation, MppResourceOperation.delete);
+    expect(changes.last.uids.toSet(), {1, 2});
     expect(tester.takeException(), isNull);
   });
 

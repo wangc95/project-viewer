@@ -34,6 +34,7 @@ import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.mpxj.MPXJException;
 import org.mpxj.ProjectCalendar;
 import org.mpxj.ProjectFile;
+import org.mpxj.Resource;
 import org.mpxj.ResourceAssignment;
 import org.mpxj.Task;
 import org.mpxj.TaskMode;
@@ -53,7 +54,8 @@ public final class MppTaskWriter {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private static final Set<String> FIELDS = Set.of("operation", "uid", "name", "start", "finish", "progress", "notes");
+    private static final Set<String> FIELDS = Set.of(
+            "operation", "uid", "name", "start", "finish", "progress", "notes", "fontColor", "backgroundColor");
 
     private MppTaskWriter() { }
 
@@ -93,21 +95,25 @@ public final class MppTaskWriter {
         if (!probe && !prepare) throw fail(Code.MPP_WRITE_INVALID);
         Path input = Path.of(args[1]);
         Path license = Path.of(args[probe ? 2 : 4]);
-        Change change = prepare ? readChange(Path.of(args[2])) : null;
+        JsonNode request = prepare ? readJson(Path.of(args[2])) : null;
+        MppResourceChange resourceChange = prepare && isResourceChange(request)
+                ? readResourceChange(request) : null;
+        Change change = prepare && resourceChange == null ? parseChange(request) : null;
         Path output = prepare ? Path.of(args[3]) : null;
         if (prepare && Files.exists(output, LinkOption.NOFOLLOW_LINKS)) throw fail(Code.MPP_WRITE_INVALID);
 
         // MPXJ reads the full embedded project without expanding links or going through the UI task list.
         ProjectFile source = readSource(input);
-        Task sourceTask = prepare ? validateTarget(source, change) : null;
-        checkNoExternalProjects(source, prepare && change.op() == Operation.DELETE
+        Task sourceTask = prepare && change != null ? validateTarget(source, change) : null;
+        if (prepare && resourceChange != null) validateResourceChange(source, resourceChange);
+        checkNoExternalProjects(source, prepare && change != null && change.op() == Operation.DELETE
                 ? Code.MPP_WRITE_DELETE_BLOCKED : Code.MPP_WRITE_UNSUPPORTED);
-        if (prepare && change.options().hasChanges()) {
+        if (prepare && change != null && change.options().hasChanges()) {
             if (change.child() != null && source.getTasks().size() >= MAX_TASKS - 1) throw fail(Code.MPP_RESOURCE_LIMIT);
             MppTaskOptions.validate(source, sourceTask, change.options(), change.child() == null ? null : change.child().options());
         }
-        Schedule schedule = prepare ? schedule(source, sourceTask, change) : null;
-        DurationDelta duration = prepare ? durationDelta(source, sourceTask, schedule) : null;
+        Schedule schedule = prepare && change != null ? schedule(source, sourceTask, change) : null;
+        DurationDelta duration = prepare && change != null ? durationDelta(source, sourceTask, schedule) : null;
         Aspose sdk;
         try {
             sdk = new Aspose();
@@ -119,10 +125,12 @@ public final class MppTaskWriter {
         if (original.protectedFile()) throw fail(Code.MPP_WRITE_PROTECTED);
         if (!original.readable() || original.format() != sdk.mpp14) throw fail(Code.MPP_WRITE_UNSUPPORTED);
         Object project = sdk.open(input);
-        sdk.checkNativeLinks(project, prepare && change.op() == Operation.DELETE ? change.uid() : null);
+        sdk.checkNativeLinks(project, prepare && change != null && change.op() == Operation.DELETE ? change.uid() : null);
         if (probe) return null;
 
-        int uid = sdk.apply(project, source, sourceTask, change, schedule, duration);
+        int uid = resourceChange != null
+                ? sdk.applyResource(project, source, resourceChange)
+                : sdk.apply(project, source, sourceTask, change, schedule, duration);
         writeTemp(sdk, project, output, original);
         return uid;
     }
@@ -220,19 +228,35 @@ public final class MppTaskWriter {
         }
     }
 
-    static Change readChange(Path file) throws Failure {
-        JsonNode data;
+    static JsonNode readJson(Path file) throws Failure {
         try {
             if (!Files.isRegularFile(file)) throw fail(Code.MPP_WRITE_INVALID);
             try (InputStream stream = Files.newInputStream(file)) {
                 byte[] bytes = stream.readNBytes(MAX_SMALL_FILE + 1);
                 if (bytes.length > MAX_SMALL_FILE) throw fail(Code.MPP_RESOURCE_LIMIT);
-                data = JSON.readTree(bytes);
+                return JSON.readTree(bytes);
             }
+        } catch (Failure failure) {
+            throw failure;
         } catch (IOException error) {
             throw fail(Code.MPP_WRITE_INVALID);
         }
-        return parseChange(data);
+    }
+
+    private static boolean isResourceChange(JsonNode data) {
+        return data != null && data.isObject() && "resource".equals(data.path("scope").asText());
+    }
+
+    private static MppResourceChange readResourceChange(JsonNode data) throws Failure {
+        try {
+            return MppResourceChange.parse(data);
+        } catch (IOException error) {
+            throw fail(Code.MPP_WRITE_INVALID);
+        }
+    }
+
+    static Change readChange(Path file) throws Failure {
+        return parseChange(readJson(file));
     }
 
     private static Change parseChange(JsonNode data) throws Failure {
@@ -254,6 +278,8 @@ public final class MppTaskWriter {
         LocalDate finish = day(data, "finish");
         Integer progress = integer(data, "progress");
         String notes = text(data, "notes");
+        String fontColor = color(data, "fontColor");
+        String backgroundColor = color(data, "backgroundColor");
         if ((name != null && name.isBlank()) || (progress != null && (progress < 0 || progress > 100))
                 || (start != null && finish != null && finish.isBefore(start))) throw fail(Code.MPP_WRITE_INVALID);
         MppTaskOptions options;
@@ -262,7 +288,8 @@ public final class MppTaskWriter {
         } catch (IOException error) {
             throw fail(Code.MPP_WRITE_INVALID);
         }
-        boolean hasFields = name != null || start != null || finish != null || progress != null || notes != null || options.hasChanges();
+        boolean hasFields = name != null || start != null || finish != null || progress != null || notes != null
+                || fontColor != null || backgroundColor != null || options.hasChanges();
         if (op == Operation.ADD) {
             if (uid != null || name == null || (options.isSummary()
                     ? start != null || finish != null || progress != null
@@ -271,7 +298,14 @@ public final class MppTaskWriter {
             throw fail(Code.MPP_WRITE_INVALID);
         }
         Change child = options.child() == null ? null : parseChange(options.child());
-        return new Change(op, uid, name, start, finish, progress, notes, options, child);
+        return new Change(op, uid, name, start, finish, progress, notes, fontColor, backgroundColor, options, child);
+    }
+
+    private static String color(JsonNode data, String field) throws Failure {
+        String value = text(data, field);
+        if (value == null) return null;
+        if (!MppNativeStyles.isValidColorValue(value)) throw fail(Code.MPP_WRITE_INVALID);
+        return MppNativeStyles.normalizeColor(value);
     }
 
     private static String text(JsonNode data, String field) throws Failure {
@@ -299,6 +333,57 @@ public final class MppTaskWriter {
         } catch (DateTimeParseException ignored) { }
         throw fail(Code.MPP_WRITE_INVALID);
     }
+
+    static void validateResourceChange(ProjectFile source, MppResourceChange change) throws Failure {
+        var seen = new java.util.HashSet<Integer>();
+        if (change.operation() == MppResourceChange.Operation.ADD) {
+            String key = MppTaskOptions.nameKey(change.name());
+            for (Resource resource : source.getResources()) {
+                if (!resource.getNull() && key.equals(MppTaskOptions.nameKey(Objects.toString(resource.getName(), "")))) {
+                    throw fail(Code.MPP_WRITE_RESOURCES);
+                }
+            }
+            return;
+        }
+        for (int uid : change.uids()) {
+            Resource resource = source.getResourceByUniqueID(uid);
+            if (resource == null || resource.getNull() || uid <= 0 || !seen.add(uid)) {
+                throw fail(Code.MPP_WRITE_RESOURCES);
+            }
+            if (change.operation() == MppResourceChange.Operation.EDIT && change.name() != null) {
+                String key = MppTaskOptions.nameKey(change.name());
+                for (Resource other : source.getResources()) {
+                    if (other != resource && !other.getNull() && key.equals(MppTaskOptions.nameKey(Objects.toString(other.getName(), "")))) {
+                        throw fail(Code.MPP_WRITE_RESOURCES);
+                    }
+                }
+            }
+            if (change.operation() == MppResourceChange.Operation.DELETE) {
+                for (ResourceAssignment assignment : source.getResourceAssignments()) {
+                    if (Objects.equals(assignment.getResourceUniqueID(), uid) && resourceAssignmentHistory(assignment)) {
+                        throw fail(Code.MPP_WRITE_RESOURCE_HISTORY);
+                    }
+                }
+            }
+        }
+    }
+
+    static boolean resourceAssignmentHistory(ResourceAssignment assignment) {
+        return MppTaskOptions.hasHistory(assignment)
+                || nonzero(assignment.getWork()) || nonzero(assignment.getCost())
+                || nonzero(assignment.getRemainingWork()) || nonzero(assignment.getRemainingCost())
+                || !assignment.getRawTimephasedPlannedWork().isEmpty()
+                || !assignment.getRawTimephasedActualRegularWork().isEmpty()
+                || !assignment.getRawTimephasedActualOvertimeWork().isEmpty()
+                || !assignment.getRawTimephasedActualCost().isEmpty()
+                || !assignment.getRawTimephasedRemainingRegularWork().isEmpty()
+                || !assignment.getRawTimephasedRemainingOvertimeWork().isEmpty()
+                || !assignment.getRawTimephasedBudgetWork().isEmpty()
+                || !assignment.getRawTimephasedBudgetCost().isEmpty();
+    }
+
+    private static boolean nonzero(org.mpxj.Duration value) { return value != null && value.getDuration() != 0; }
+    private static boolean nonzero(Number value) { return value != null && value.doubleValue() != 0; }
 
     static Task validateTarget(ProjectFile source, Change change) throws Failure {
         if (change.op() == Operation.ADD) {
@@ -399,8 +484,9 @@ public final class MppTaskWriter {
     record DurationDelta(double minutes, boolean elapsed, boolean keepUnits) { }
     enum Operation { ADD, EDIT, DELETE }
     record Change(Operation op, Integer uid, String name, LocalDate start, LocalDate finish, Integer progress, String notes,
-                  MppTaskOptions options, Change child) {
+                  String fontColor, String backgroundColor, MppTaskOptions options, Change child) {
         boolean hasScheduleOrProgress() { return start != null || finish != null || progress != null; }
+        boolean hasColors() { return fontColor != null || backgroundColor != null; }
     }
 
     enum Code {
@@ -450,6 +536,10 @@ public final class MppTaskWriter {
         private final Method getRoot, getLinks, getMode, setMode, save, getDuration, allTasks;
         private final Method getAssignments, assignmentUid, assignmentTask, assignmentResource, resourceUid;
         private final Method assignmentStart, assignmentFinish, assignmentResume, setAssignmentResume, assignmentStop, setAssignmentStop;
+        private final Method getResources, resourceAdd, resourceByUid, resourceDelete, resourceName, setResourceName;
+        private final Method resourceType, setResourceType, resourceGroup, setResourceGroup, resourceMaxUnits, setResourceMaxUnits;
+        private final Method resourceStandardRate, setResourceStandardRate, resourceStandardRateFormat, setResourceStandardRateFormat;
+        private final Method assignmentDelete;
         private final Method setClearVba, setWriteVba, setRemoveInvalidAssignments, setWriteViews, setWriteFilters, setWriteGroups;
         private final Method children, add, byUid, uid, id, parent, outlineLevel;
         private final Method isSummary, isSubproject, isExternal, externalProject, subprojectName;
@@ -496,10 +586,28 @@ public final class MppTaskWriter {
             setBaselineWork = baseline.getMethod("setWork", duration);
             setBaselineCost = baseline.getMethod("setCost", BigDecimal.class);
             getAssignments = projectClass.getMethod("getResourceAssignments");
+            getResources = projectClass.getMethod("getResources");
+            Class<?> resourceCollection = type("ResourceCollection");
+            resourceAdd = resourceCollection.getMethod("add");
+            resourceByUid = resourceCollection.getMethod("getByUid", int.class);
             assignmentUid = assignment.getMethod("getUid");
             assignmentTask = assignment.getMethod("getTask");
             assignmentResource = assignment.getMethod("getResource");
             resourceUid = resource.getMethod("getUid");
+            resourceDelete = resource.getMethod("delete");
+            resourceName = resource.getMethod("getName");
+            setResourceName = resource.getMethod("setName", String.class);
+            resourceType = resource.getMethod("getType");
+            setResourceType = resource.getMethod("setType", int.class);
+            resourceGroup = resource.getMethod("getGroup");
+            setResourceGroup = resource.getMethod("setGroup", String.class);
+            resourceMaxUnits = resource.getMethod("getMaxUnits");
+            setResourceMaxUnits = resource.getMethod("setMaxUnits", double.class);
+            resourceStandardRate = resource.getMethod("getStandardRate");
+            setResourceStandardRate = resource.getMethod("setStandardRate", BigDecimal.class);
+            resourceStandardRateFormat = resource.getMethod("getStandardRateFormat");
+            setResourceStandardRateFormat = resource.getMethod("setStandardRateFormat", int.class);
+            assignmentDelete = assignment.getMethod("delete");
             assignmentStart = assignment.getMethod("getStart");
             assignmentFinish = assignment.getMethod("getFinish");
             assignmentResume = assignment.getMethod("getResume");
@@ -583,6 +691,47 @@ public final class MppTaskWriter {
             } catch (Exception error) {
                 throw fail(Code.MPP_WRITE_UNSUPPORTED);
             }
+        }
+
+        int applyResource(Object project, ProjectFile source, MppResourceChange change) throws Exception {
+            validateResourceChange(source, change);
+            Object resources = invoke(getResources, project);
+            if (change.operation() == MppResourceChange.Operation.ADD) {
+                Object resource = invoke(resourceAdd, resources);
+                applyResourceFields(resource, change);
+                int addedUid = (int) invoke(resourceUid, resource);
+                if (addedUid <= 0) throw fail(Code.MPP_WRITE_RESOURCES);
+                return addedUid;
+            }
+            Object first = null;
+            for (int uid : change.uids()) {
+                Object resource = invoke(resourceByUid, resources, uid);
+                if (resource == null) throw fail(Code.MPP_WRITE_RESOURCES);
+                if (first == null) first = resource;
+                if (change.operation() == MppResourceChange.Operation.DELETE) {
+                    // Delete only safe, empty assignment rows. Validation above is performed for the whole batch first.
+                    var assignments = new java.util.ArrayList<Object>();
+                    for (Object assignment : (Iterable<?>) invoke(getAssignments, project)) assignments.add(assignment);
+                    for (Object assignment : assignments) {
+                        Object assigned = invoke(assignmentResource, assignment);
+                        if (assigned != null && (int) invoke(resourceUid, assigned) == uid) invoke(assignmentDelete, assignment);
+                    }
+                    invoke(resourceDelete, resource);
+                } else {
+                    applyResourceFields(resource, change);
+                }
+            }
+            return (int) invoke(resourceUid, first);
+        }
+
+        private void applyResourceFields(Object resource, MppResourceChange change) throws Exception {
+            if (change.name() != null) invoke(setResourceName, resource, change.name());
+            if (change.type() != null) invoke(setResourceType, resource, MppResourceChange.resourceType(change.type()));
+            if (change.group() != null) invoke(setResourceGroup, resource, change.group());
+            if (change.maxUnits() != null) invoke(setResourceMaxUnits, resource, change.maxUnits());
+            if (change.standardRate() != null) invoke(setResourceStandardRate, resource, BigDecimal.valueOf(change.standardRate()));
+            if (change.rateUnit() != null) invoke(setResourceStandardRateFormat, resource,
+                    MppResourceChange.rateFormat(change.rateUnit()));
         }
 
         int apply(Object project, ProjectFile source, Task sourceTask, Change change, Schedule days, DurationDelta duration)
@@ -807,6 +956,9 @@ public final class MppTaskWriter {
                 invoke(setNotes, task, change.notes());
                 // MPP persists an RTF note. Replace, rather than accidentally retaining, its previous formatting/text.
                 invoke(setNotesRtf, task, change.notes().isEmpty() ? "" : rtf(change.notes()));
+            }
+            if (change.hasColors()) {
+                new MppNativeStyles().apply(project, (int) invoke(uid, task), change.fontColor(), change.backgroundColor());
             }
         }
 

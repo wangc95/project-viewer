@@ -4,6 +4,7 @@ import '../models/mpp_task_change.dart';
 import '../models/project.dart';
 import '../models/task_column.dart';
 import 'design_system.dart';
+import 'task_color_picker.dart';
 import 'task_relationship_fields.dart';
 
 /// Returns true after a successful write, or null if the editor is dismissed.
@@ -55,6 +56,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
   MppTaskKind _kind = MppTaskKind.ordinary;
   _FirstChildMode _childMode = _FirstChildMode.create;
   int? _originalParentUid, _parentUid, _childUid;
+  String? _fontColor, _backgroundColor;
 
   // Lock dismissal synchronously, including between the save tap and rebuild.
   @override
@@ -83,6 +85,8 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
     );
     _progress = TextEditingController(text: '${task?.progress ?? 0}');
     _notes = TextEditingController(text: task?.notes ?? '');
+    _fontColor = task?.fontColor;
+    _backgroundColor = task?.backgroundColor;
     if (widget.project case final project? when project.hasTaskOptions) {
       _options = TaskRelationshipOptions(project);
       _originalParentUid = task == null
@@ -302,6 +306,10 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
       finish: _isSummary ? null : finish,
       progress: _isSummary ? null : progress,
       notes: _notes.text == (task?.notes ?? '') ? null : _notes.text,
+      fontColor: _fontColor == task?.fontColor ? null : (_fontColor ?? ''),
+      backgroundColor: _backgroundColor == task?.backgroundColor
+          ? null
+          : (_backgroundColor ?? ''),
       resources: _relations.changedResources,
       predecessors: _relations.changedPredecessors,
       childUid: _addingSummary && !_creatingFirstChild ? _childUid : null,
@@ -553,6 +561,23 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
               minLines: 3,
               maxLines: 5,
               keyboardType: TextInputType.multiline,
+            ),
+            _section('样式颜色'),
+            TaskColorField(
+              label: '字体颜色',
+              kind: TaskColorKind.font,
+              value: _fontColor,
+              presets: taskFontColorPresets,
+              enabled: !_saving,
+              onChanged: (value) => _updateDraft(() => _fontColor = value),
+            ),
+            TaskColorField(
+              label: '背景颜色',
+              kind: TaskColorKind.background,
+              value: _backgroundColor,
+              presets: taskBackgroundColorPresets,
+              enabled: !_saving,
+              onChanged: (value) => _updateDraft(() => _backgroundColor = value),
             ),
             if (options != null) ...[
               _section('层级与分配'),

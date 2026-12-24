@@ -42,6 +42,8 @@ class MppTaskChange {
     this.finish,
     this.progress,
     this.notes,
+    this.fontColor,
+    this.backgroundColor,
     this.kind,
     this.parentUid,
     this.resources,
@@ -53,6 +55,8 @@ class MppTaskChange {
   final MppTaskOperation operation;
   final int? uid, progress;
   final String? name, notes;
+  // Null leaves the color unchanged; empty string clears it; #RRGGBB sets it.
+  final String? fontColor, backgroundColor;
   final DateTime? start, finish;
   final MppTaskKind? kind;
   // Null leaves the parent unchanged; zero explicitly means project level.
@@ -70,6 +74,8 @@ class MppTaskChange {
       finish != null ||
       progress != null ||
       notes != null ||
+      fontColor != null ||
+      backgroundColor != null ||
       parentUid != null ||
       resources != null ||
       predecessors != null;
@@ -82,6 +88,8 @@ class MppTaskChange {
     if (finish != null) 'finish': _day(finish!),
     'progress': ?progress,
     'notes': ?notes,
+    'fontColor': ?fontColor,
+    'backgroundColor': ?backgroundColor,
     'kind': ?kind?.name,
     'parentUid': ?parentUid,
     'resources': ?resources?.map((choice) => choice.toJson()).toList(),

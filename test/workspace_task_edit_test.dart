@@ -150,6 +150,7 @@ void main() {
         },
       );
       expect(find.text('可编辑'), findsOneWidget);
+      await _tap(tester, find.text('甘特图'));
       await _tap(tester, find.text('保存说明 ›'));
       expect(
         _inDialog(find.textContaining('替换原 MPP 文件，不会自动创建备份。')),
@@ -231,6 +232,7 @@ void main() {
           ]);
         },
       );
+      await _tap(tester, find.text('甘特图'));
       final ganttWidth = await _resizeName(tester, 110);
       await _tap(tester, _nameHeader);
       await tester.enterText(
@@ -379,6 +381,7 @@ void main() {
 
     expect(find.text('只读'), findsWidgets);
     expect(find.text('新增任务'), findsNothing);
+    await _tap(tester, find.text('甘特图'));
     await _tap(tester, find.text('只读说明 ›'));
     expect(_inDialog(find.text(hint)).hitTestable(), findsOneWidget);
     await _tap(tester, _inDialog(find.text('知道了')));

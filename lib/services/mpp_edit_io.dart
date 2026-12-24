@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/mpp_resource_change.dart';
 import '../models/mpp_task_change.dart';
 import '../models/project.dart';
 import 'mpp_bridge_io.dart';
@@ -99,7 +100,14 @@ class _LocalMppEditSession extends MppEditSession {
   bool _saving = false, _needsReopen = false;
 
   @override
-  Future<MppSaveResult> save(MppTaskChange change) async {
+  Future<MppSaveResult> save(MppTaskChange change) =>
+      _saveJson(change.toJson());
+
+  @override
+  Future<MppSaveResult> saveResource(MppResourceChange change) =>
+      _saveJson(change.toJson());
+
+  Future<MppSaveResult> _saveJson(Map<String, Object> change) async {
     if (_needsReopen) throw _unconfirmedSave;
     if (_saving) throw const MppWriteException('正在保存，请稍候。');
     _saving = true;
@@ -133,7 +141,7 @@ class _LocalMppEditSession extends MppEditSession {
       if (await _fingerprint(snapshot) != _sha256) {
         throw const MppWriteException('原文件已在外部修改，未覆盖。请重新打开项目后再编辑。');
       }
-      await request.writeAsString(jsonEncode(change.toJson()), flush: true);
+      await request.writeAsString(jsonEncode(change), flush: true);
       final written = await _run(runtime, 'MppTaskWriter', [
         'prepare',
         snapshot.path,
@@ -295,8 +303,9 @@ Future<String> _run(
     'MPP_WRITE_DELETE_BLOCKED' => '不能删除汇总任务、含子任务的任务或仍被后继任务引用的任务。',
     'MPP_WRITE_TASK' => '找不到目标任务或该任务不能编辑，请重新打开项目。',
     'MPP_WRITE_PARENT' => '无法将任务移到所选位置，请选择有效的汇总任务。未覆盖原文件。',
-    'MPP_WRITE_RESOURCES' => '无法保存资源分配，请检查资源是否存在、名称是否重复。未覆盖原文件。',
-    'MPP_WRITE_RESOURCE_HISTORY' => '不能解除已有实际工时、成本或基线记录的资源分配。未覆盖原文件。',
+    'MPP_WRITE_RESOURCES' => '资源不存在或名称重复，请检查所选资源。未覆盖原文件。',
+    'MPP_WRITE_RESOURCE_HISTORY' =>
+      '不能删除含已有工时、成本、基线或分时记录的资源。未覆盖原文件。',
     'MPP_WRITE_PREDECESSORS' => '前置任务或延迟设置无效，无法保存。未覆盖原文件。',
     'MPP_WRITE_CYCLE' => '前置关系和汇总层级会形成循环，请调整前置任务或所属汇总任务。未覆盖原文件。',
     'MPP_WRITE_INVALID' => '任务字段不符合 MPP 的日期、进度或文本限制。',

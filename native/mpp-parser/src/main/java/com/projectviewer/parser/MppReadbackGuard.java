@@ -48,7 +48,8 @@ public final class MppReadbackGuard {
     private static final long MAX_MPP_BYTES = 200L * 1024 * 1024;
     private static final int MAX_CHANGE_BYTES = 1024 * 1024;
     private static final Pattern DAY = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
-    private static final Set<String> CHANGE_FIELDS = Set.of("operation", "uid", "name", "start", "finish", "progress", "notes");
+    private static final Set<String> CHANGE_FIELDS = Set.of(
+            "operation", "uid", "name", "start", "finish", "progress", "notes", "fontColor", "backgroundColor");
     private static final ObjectMapper JSON = new ObjectMapper().enable(
         DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
@@ -80,8 +81,31 @@ public final class MppReadbackGuard {
             bytes = input.readNBytes(MAX_CHANGE_BYTES + 1);
         }
         if (bytes.length > MAX_CHANGE_BYTES) throw new LimitExceeded();
-        Change change = Change.parse(JSON.readTree(bytes));
+        JsonNode requestJson = JSON.readTree(bytes);
         ProjectFile before = readMpp(original);
+        if (requestJson != null && "resource".equals(requestJson.path("scope").asText())) {
+            MppResourceChange resourceChange;
+            try {
+                resourceChange = MppResourceChange.parse(requestJson);
+            } catch (IOException error) {
+                throw new Mismatch(Group.RESOURCE, "resource request", error);
+            }
+            ProjectFile after;
+            try {
+                after = readMpp(staged);
+            } catch (LimitExceeded error) {
+                throw error;
+            } catch (Exception error) {
+                throw new Mismatch(Group.READ, "staged MPP read", error);
+            }
+            verifyResourceMutation(before, after, resourceChange, uid);
+            Map<String, Object> result = MppParser.projectJson(after);
+            try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                JSON.writeValue(stream, result);
+            }
+            return;
+        }
+        Change change = Change.parse(requestJson);
         ProjectFile after;
         try {
             after = readMpp(staged);
@@ -107,7 +131,8 @@ public final class MppReadbackGuard {
     enum Operation { ADD, EDIT, DELETE }
 
     record Change(Operation operation, Integer uid, String name, LocalDate start, LocalDate finish,
-                  Integer progress, String notes, MppTaskOptions options, Change child) {
+                  Integer progress, String notes, String fontColor, String backgroundColor,
+                  MppTaskOptions options, Change child) {
         static Change parse(JsonNode json) throws IOException {
             return parse(json, false);
         }
@@ -132,10 +157,13 @@ public final class MppReadbackGuard {
             LocalDate start = date(json, "start"), finish = date(json, "finish");
             Integer progress = integer(json, "progress");
             String notes = text(json, "notes");
+            String fontColor = color(json, "fontColor");
+            String backgroundColor = color(json, "backgroundColor");
             check(name == null || !name.isBlank(), "change name");
             check(progress == null || progress >= 0 && progress <= 100, "change progress");
             check(start == null || finish == null || !finish.isBefore(start), "change date order");
-            boolean hasFields = name != null || start != null || finish != null || progress != null || notes != null;
+            boolean hasFields = name != null || start != null || finish != null || progress != null || notes != null
+                || fontColor != null || backgroundColor != null;
             if (operation == Operation.ADD) {
                 check(uid == null && name != null && (options.isSummary()
                     ? start == null && finish == null && progress == null
@@ -145,7 +173,14 @@ public final class MppReadbackGuard {
                     "edit/delete fields");
             }
             Change child = options.child() == null ? null : parse(options.child(), true);
-            return new Change(operation, uid, name, start, finish, progress, notes, options, child);
+            return new Change(operation, uid, name, start, finish, progress, notes, fontColor, backgroundColor, options, child);
+        }
+
+        private static String color(JsonNode json, String key) throws IOException {
+            String value = text(json, key);
+            if (value == null) return null;
+            check(MppNativeStyles.isValidColorValue(value), "change color");
+            return MppNativeStyles.normalizeColor(value);
         }
 
         private static String text(JsonNode json, String key) throws IOException {
@@ -195,6 +230,10 @@ public final class MppReadbackGuard {
             return null;
         });
         TaskScope tasks = verifyGroup(Group.TASK, () -> verifyTasks(before, after, change, uid));
+        verifyGroup(Group.TASK, () -> {
+            verifyTaskColors(after, change, uid);
+            return null;
+        });
         verifyGroup(Group.DEPENDENCY, () -> {
             Integer deleting = change.operation == Operation.DELETE ? uid : null;
             verifyLinks(before, after, tasks, deleting);
@@ -344,6 +383,20 @@ public final class MppReadbackGuard {
         return new TaskScope(oldTasks, newTasks, Set.copyOf(rollups), Map.copyOf(relationEdits));
     }
 
+    private static void verifyTaskColors(ProjectFile after, Change change, int uid) throws IOException {
+        if (change.operation == Operation.DELETE) return;
+        if (change.fontColor == null && change.backgroundColor == null) return;
+        MppParser.TaskStyle style = MppParser.extractTaskStyles(after).get(uid);
+        if (change.fontColor != null) {
+            String expected = change.fontColor.isEmpty() ? null : change.fontColor;
+            same(expected, style == null ? null : style.fontColor(), "task font color");
+        }
+        if (change.backgroundColor != null) {
+            String expected = change.backgroundColor.isEmpty() ? null : change.backgroundColor;
+            same(expected, style == null ? null : style.backgroundColor(), "task background color");
+        }
+    }
+
     private static Set<Integer> ancestors(ProjectFile project, Map<Integer, Task> tasks, Task task) throws IOException {
         Set<Integer> ancestors = new HashSet<>();
         for (Task node = task; ; ) {
@@ -454,6 +507,120 @@ public final class MppReadbackGuard {
     }
 
     private static Integer calendarUid(ProjectCalendar calendar) { return calendar == null ? null : calendar.getUniqueID(); }
+
+    private static void verifyResourceMutation(ProjectFile before, ProjectFile after, MppResourceChange change, int uid)
+            throws IOException {
+        check(uid > 0 && (change.operation() == MppResourceChange.Operation.ADD || change.uids().contains(uid)), "changed resource UID");
+        check(before.getIgnoredErrors().isEmpty(), "incomplete original MPP read");
+        if (!after.getIgnoredErrors().isEmpty()) throw new Mismatch(Group.READ, "incomplete staged MPP read", null);
+        same(projectSettings(before.getProjectProperties()), projectSettings(after.getProjectProperties()), "project settings");
+        same(projectTotals(before.getProjectProperties()), projectTotals(after.getProjectProperties()), "project totals");
+        var oldTasks = index(before.getTasks());
+        var newTasks = index(after.getTasks());
+        same(oldTasks.keySet(), newTasks.keySet(), "task UIDs");
+        same(outline(before, oldTasks, Set.of()), outline(after, newTasks, Set.of()), "task outline");
+        for (var entry : oldTasks.entrySet()) {
+            Task b = newTasks.get(entry.getKey());
+            same(taskFields(entry.getValue(), before.getProjectProperties()), taskFields(b, after.getProjectProperties()), "unrelated task fields");
+            same(taskTotals(entry.getValue(), before.getProjectProperties(), false),
+                    taskTotals(b, after.getProjectProperties(), false), "unrelated task totals");
+            same(baseline(entry.getValue(), before.getProjectProperties()), baseline(b, after.getProjectProperties()), "unrelated task baseline");
+        }
+        same(links(before, oldTasks, null), links(after, newTasks, null), "dependency topology or lag");
+        same(calendarMap(before), calendarMap(after), "calendar rules");
+
+        var oldResources = index(before.getResources());
+        var newResources = index(after.getResources());
+        var expected = new HashSet<>(oldResources.keySet());
+        if (change.operation() == MppResourceChange.Operation.ADD) {
+            check(!oldResources.containsKey(uid) && newResources.containsKey(uid), "new resource UID");
+            expected.add(uid);
+        } else if (change.operation() == MppResourceChange.Operation.DELETE) {
+            expected.removeAll(change.uids());
+        }
+        same(expected, newResources.keySet(), "resource UIDs");
+        for (var entry : oldResources.entrySet()) {
+            Resource old = entry.getValue(), next = newResources.get(entry.getKey());
+            if (change.operation() == MppResourceChange.Operation.DELETE && change.uids().contains(entry.getKey())) {
+                check(next == null, "deleted resource survived");
+                continue;
+            }
+            check(next != null, "resource missing");
+            boolean edited = change.operation() == MppResourceChange.Operation.EDIT && change.uids().contains(entry.getKey());
+            same(edited ? stableResourceFields(old, before.getProjectProperties()) : resourceFields(old, before.getProjectProperties(), false),
+                    edited ? stableResourceFields(next, after.getProjectProperties()) : resourceFields(next, after.getProjectProperties(), false),
+                    "resource fields");
+            if (!edited) same(resourceTotals(old, before.getProjectProperties()), resourceTotals(next, after.getProjectProperties()), "resource totals");
+            if (edited) verifyRequestedResourceFields(next, change);
+        }
+        if (change.operation() == MppResourceChange.Operation.ADD) {
+            Resource added = newResources.get(uid);
+            check(added != null && added.getType() == ResourceType.WORK && added.getActive() && !added.getNull()
+                    && !added.getGeneric() && !added.getBudget() && added.getParentResourceUniqueID() == null, "new resource defaults");
+            verifyRequestedResourceFields(added, change);
+        }
+        verifyResourceAssignments(before, after, change);
+    }
+
+    private static Map<Integer, List<Object>> calendarMap(ProjectFile project) throws IOException {
+        var result = new HashMap<Integer, List<Object>>();
+        for (ProjectCalendar calendar : project.getCalendars()) {
+            check(calendar.getUniqueID() != null && result.putIfAbsent(calendar.getUniqueID(), calendar(calendar)) == null,
+                    "calendar UID");
+        }
+        return result;
+    }
+
+    private static List<Object> stableResourceFields(Resource r, ProjectProperties p) {
+        var values = new ArrayList<>(resourceFields(r, p, false));
+        for (int index : List.of(0, 1, 11, 17, 19)) values.set(index, null);
+        return values;
+    }
+
+    private static void verifyRequestedResourceFields(Resource resource, MppResourceChange change) throws IOException {
+        if (change.name() != null) same(change.name(), text(resource.getName()), "resource name");
+        if (change.type() != null) same(ResourceType.valueOf(change.type().toUpperCase()), resource.getType(), "resource type");
+        if (change.group() != null) same(change.group(), text(resource.getGroup()), "resource group");
+        if (change.maxUnits() != null) same(change.maxUnits(), number(resource.getMaxUnits()), "resource max units");
+        if (change.standardRate() != null) {
+            check(resource.getStandardRate() != null && Math.abs(change.standardRate() - resource.getStandardRate().getAmount()) < 0.000001,
+                    "resource standard rate");
+        }
+        if (change.rateUnit() != null) {
+            check(resource.getStandardRate() != null && change.rateUnit().equalsIgnoreCase(resource.getStandardRate().getUnits().name())
+                    || change.rateUnit().equalsIgnoreCase(rateUnit(resource.getStandardRate())), "resource rate unit");
+        }
+    }
+
+    private static String rateUnit(Rate rate) {
+        if (rate == null || rate.getUnits() == null) return "";
+        return switch (rate.getUnits().name()) {
+            case "MINUTES" -> "m"; case "HOURS" -> "h"; case "DAYS" -> "d"; case "WEEKS" -> "w";
+            case "MONTHS" -> "mo"; case "YEARS" -> "y"; default -> rate.getUnits().name();
+        };
+    }
+
+    private static void verifyResourceAssignments(ProjectFile before, ProjectFile after, MppResourceChange change)
+            throws IOException {
+        var oldAssignments = index(before.getResourceAssignments());
+        var newAssignments = index(after.getResourceAssignments());
+        var deleted = change.operation() == MppResourceChange.Operation.DELETE ? Set.copyOf(change.uids()) : Set.<Integer>of();
+        for (var entry : oldAssignments.entrySet()) {
+            ResourceAssignment old = entry.getValue(), next = newAssignments.get(entry.getKey());
+            if (deleted.contains(old.getResourceUniqueID())) {
+                check(next == null, "deleted resource assignment survived");
+                continue;
+            }
+            check(next != null, "unrelated assignment missing");
+            same(assignmentFields(old, before.getProjectProperties()), assignmentFields(next, after.getProjectProperties()), "assignment fields");
+            same(assignmentActuals(old, before.getProjectProperties()), assignmentActuals(next, after.getProjectProperties()), "assignment actuals");
+            same(fields(old.getStart(), old.getFinish(), amount(old.getWork(), before.getProjectProperties()), old.getResume(), old.getStop()),
+                    fields(next.getStart(), next.getFinish(), amount(next.getWork(), after.getProjectProperties()), next.getResume(), next.getStop()),
+                    "assignment schedule");
+            check(sameRoundoffMoney(old.getCost(), next.getCost()), "assignment cost");
+        }
+        for (var entry : newAssignments.entrySet()) check(oldAssignments.containsKey(entry.getKey()), "unexpected assignment");
+    }
 
     private static void verifyResources(ProjectFile before, ProjectFile after, Set<Integer> affectedResources,
                                         boolean placeholderCalendar, Set<Integer> addedUids) throws IOException {

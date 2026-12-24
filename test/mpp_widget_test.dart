@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:project_viewer/screens/task_table_view.dart';
 import 'package:project_viewer/screens/workspace_screen.dart';
 import 'package:project_viewer/screens/welcome_screen.dart';
 import 'package:project_viewer/main.dart';
@@ -63,13 +64,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('基线项目.mpp'), findsOneWidget);
       expect(find.text('Base Task'), findsOneWidget);
+      expect(find.byType(TaskTableView), findsOneWidget);
+      expect(find.text('3 天'), findsWidgets);
+      expect(find.text('Wade Golden'), findsWidgets);
+      await tester.tap(find.text('甘特图'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('基线对比'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('任务表'));
       await tester.pumpAndSettle();
-      expect(find.text('3 天'), findsWidgets);
-      expect(find.text('Wade Golden'), findsWidgets);
       await tester.tap(find.text('Subtask 1').first);
       await tester.pumpAndSettle();
       expect(find.text('任务详情'), findsOneWidget);

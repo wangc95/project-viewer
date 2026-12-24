@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 
+import 'models/mpp_resource_change.dart';
 import 'models/mpp_task_change.dart';
 import 'models/project.dart';
 import 'services/app_updates.dart';
@@ -410,15 +411,23 @@ class _ProjectHomeState extends State<ProjectHome> {
     }
   }
 
-  Future<MppSaveResult> _saveTask(MppTaskChange change) async {
+  Future<MppSaveResult> _saveTask(MppTaskChange change) =>
+      _saveMutation(() => _editSession!.save(change));
+
+  Future<MppSaveResult> _saveResource(MppResourceChange change) =>
+      _saveMutation(() => _editSession!.saveResource(change));
+
+  Future<MppSaveResult> _saveMutation(
+    Future<MppSaveResult> Function() save,
+  ) async {
     final session = _editSession;
     final path = _sourcePath;
     if (session == null || path == null || busy || _savingTask) {
-      throw const MppWriteException('当前项目不能保存任务修改。');
+      throw const MppWriteException('当前项目不能保存修改。');
     }
     _savingTask = true;
     try {
-      final result = await session.save(change);
+      final result = await save();
       if (mounted) {
         setState(() => project = result.project);
         await _recordRecent(path, result.project, result.sizeBytes);
@@ -486,6 +495,7 @@ class _ProjectHomeState extends State<ProjectHome> {
               opening: busy,
               writeHint: _writeHint,
               onTaskChange: _editSession == null ? null : _saveTask,
+              onResourceChange: _editSession == null ? null : _saveResource,
               onTaskDialogChanged: _onProjectModalChanged,
               showWindowControls: hasCustomWindowControls,
               themeMode: widget.themeMode,

@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/mpp_resource_change.dart';
 import '../models/project.dart';
 import '../models/resource_usage.dart';
+import '../services/mpp_edit_session.dart';
 import '../widgets/design_system.dart';
+import '../widgets/resource_editor_dialog.dart';
 
 enum ResourceSubView { sheet, usage, charts }
 
@@ -11,10 +14,12 @@ class ResourceView extends StatefulWidget {
     super.key,
     required this.project,
     required this.onSelectTask,
+    this.onResourceChange,
   });
 
   final Project project;
   final ValueChanged<ProjectTask> onSelectTask;
+  final Future<void> Function(MppResourceChange)? onResourceChange;
 
   @override
   State<ResourceView> createState() => ResourceViewState();
@@ -26,6 +31,9 @@ class ResourceViewState extends State<ResourceView> {
   String search = '';
   int? resourceUid;
   bool overallocatedOnly = false;
+  bool hideUnnamedResources = false;
+  final Set<int> selectedResourceUids = {};
+  bool resourceMutationBusy = false;
   int bucketOffset = 0;
   late ResourceUsage usage;
   final searchController = TextEditingController();
@@ -61,7 +69,9 @@ class ResourceViewState extends State<ResourceView> {
               '${row.resource.name} ${row.resource.group ?? ''}'
                   .toLowerCase()
                   .contains(query);
-          return matchesQuery &&
+          return (!hideUnnamedResources ||
+                  row.resource.name.trim().isNotEmpty) &&
+              matchesQuery &&
               (resourceUid == null || row.resource.uid == resourceUid) &&
               (!overallocatedOnly || row.overloaded);
         })
@@ -173,17 +183,45 @@ class ResourceViewState extends State<ResourceView> {
                     setState(() => resourceUid = value == 0 ? null : value),
                 itemBuilder: (context) => [
                   const PopupMenuItem(value: 0, child: Text('全部资源')),
-                  ...usage.rows.map(
-                    (row) => PopupMenuItem(
-                      value: row.resource.uid,
-                      child: Text(row.resource.name),
-                    ),
-                  ),
+                  ...usage.rows
+                      .where(
+                        (row) =>
+                            !hideUnnamedResources ||
+                            row.resource.name.trim().isNotEmpty,
+                      )
+                      .map(
+                        (row) => PopupMenuItem(
+                          value: row.resource.uid,
+                          child: Text(row.resource.name),
+                        ),
+                      ),
                 ],
                 child: _filterButton(colors),
               ),
               const SizedBox(width: 8),
+              _unnamedToggle(colors),
+              const SizedBox(width: 8),
               _overallocatedToggle(colors),
+              if (subView == ResourceSubView.sheet &&
+                  widget.onResourceChange != null) ...[
+                const SizedBox(width: 12),
+                LensButton(
+                  '新增资源',
+                  icon: Icons.person_add_alt_1_outlined,
+                  onPressed: resourceMutationBusy
+                      ? null
+                      : () => _editResource(),
+                ),
+                if (selectedResourceUids.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  LensButton(
+                    '删除 ${selectedResourceUids.length} 项',
+                    icon: Icons.delete_outline,
+                    color: colors.red,
+                    onPressed: resourceMutationBusy ? null : _deleteResources,
+                  ),
+                ],
+              ],
               if (subView == ResourceSubView.sheet) ...[
                 const SizedBox(width: 12),
                 SizedBox(
@@ -254,8 +292,67 @@ class ResourceViewState extends State<ResourceView> {
     ),
   );
 
+  Widget _unnamedToggle(LensPalette colors) => InkWell(
+    onTap: () => setState(() => hideUnnamedResources = !hideUnnamedResources),
+    borderRadius: BorderRadius.circular(6),
+    child: Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: hideUnnamedResources ? colors.lavender : Colors.transparent,
+        border: Border.all(
+          color: hideUnnamedResources
+              ? colors.primary.withValues(alpha: .35)
+              : colors.border,
+        ),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 28,
+            height: 16,
+            padding: const EdgeInsets.all(2),
+            alignment: hideUnnamedResources
+                ? Alignment.centerRight
+                : Alignment.centerLeft,
+            decoration: BoxDecoration(
+              color: hideUnnamedResources ? colors.primary : colors.track,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '隐藏未命名',
+            style: TextStyle(
+              fontSize: 11,
+              color: hideUnnamedResources ? colors.primary : colors.text,
+              fontWeight: hideUnnamedResources
+                  ? FontWeight.w600
+                  : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
   Widget _overallocatedToggle(LensPalette colors) {
-    final count = usage.overloadedCount;
+    final count = usage.rows
+        .where(
+          (row) => !hideUnnamedResources || row.resource.name.trim().isNotEmpty,
+        )
+        .where((row) => row.overloaded)
+        .length;
     return InkWell(
       onTap: () => setState(() => overallocatedOnly = !overallocatedOnly),
       borderRadius: BorderRadius.circular(6),
@@ -275,14 +372,25 @@ class ResourceViewState extends State<ResourceView> {
         ),
         child: Row(
           children: [
-            SizedBox(
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
               width: 28,
               height: 16,
-              child: Switch(
-                value: overallocatedOnly,
-                onChanged: (value) => setState(() => overallocatedOnly = value),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                trackOutlineWidth: const WidgetStatePropertyAll(0),
+              padding: const EdgeInsets.all(2),
+              alignment: overallocatedOnly
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: overallocatedOnly ? colors.red : colors.track,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -486,6 +594,8 @@ class ResourceViewState extends State<ResourceView> {
                 color: colors.surfaceVariant,
                 child: Row(
                   children: [
+                    if (widget.onResourceChange != null)
+                      _headerCell('选择', 42, colors),
                     _headerCell('资源名称', 180, colors, inset: true),
                     _headerCell('类型', 68, colors),
                     _headerCell('最大单位', 82, colors),
@@ -571,7 +681,7 @@ class ResourceViewState extends State<ResourceView> {
     List<ResourceBucket> buckets,
   ) {
     final resource = row.resource;
-    final label = resource.name.isEmpty ? '未命名资源' : resource.name;
+    final label = resource.name.trim().isEmpty ? '未命名资源' : resource.name;
     final cells = row.cells(buckets);
     return InkWell(
       onTap: row.tasks.isEmpty ? null : () => _selectTasks(row),
@@ -582,6 +692,21 @@ class ResourceViewState extends State<ResourceView> {
         ),
         child: Row(
           children: [
+            if (widget.onResourceChange != null)
+              SizedBox(
+                width: 42,
+                child: Checkbox(
+                  value: selectedResourceUids.contains(resource.uid),
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (selected) => setState(() {
+                    if (selected == true) {
+                      selectedResourceUids.add(resource.uid);
+                    } else {
+                      selectedResourceUids.remove(resource.uid);
+                    }
+                  }),
+                ),
+              ),
             SizedBox(
               width: 180,
               child: Padding(
@@ -712,10 +837,133 @@ class ResourceViewState extends State<ResourceView> {
                 ),
               ),
             ),
+            if (widget.onResourceChange != null)
+              SizedBox(
+                width: 40,
+                child: IconButton(
+                  tooltip: '编辑资源：$label',
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: resourceMutationBusy
+                      ? null
+                      : () => _editResource(resource),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _editResource([ProjectResource? resource]) async {
+    if (widget.onResourceChange == null || resourceMutationBusy) return;
+    final change = await showResourceEditor(
+      context,
+      resource: resource,
+      resources: widget.project.resources,
+    );
+    if (!mounted || change == null) return;
+    setState(() => resourceMutationBusy = true);
+    try {
+      await widget.onResourceChange!(change);
+      if (mounted) {
+        setState(() {
+          resourceMutationBusy = false;
+          selectedResourceUids.clear();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${change.operation == MppResourceOperation.add ? '资源已新增' : '资源已更新'}并保存到原文件。',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => resourceMutationBusy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is MppWriteException ? error.message : '保存资源失败，请重新打开项目检查。',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteResources() async {
+    final uids = selectedResourceUids.toList(growable: false);
+    if (widget.onResourceChange == null ||
+        uids.isEmpty ||
+        resourceMutationBusy) {
+      return;
+    }
+    final rows = usage.rows.where((row) => uids.contains(row.resource.uid));
+    final assignments = rows.expand((row) => row.assignments).toList();
+    final hasHistory = assignments.any(
+      (assignment) =>
+          (assignment.workHours ?? 0) != 0 ||
+          (assignment.cost ?? 0) != 0 ||
+          assignment.periods.isNotEmpty,
+    );
+    if (hasHistory) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('所选资源包含已有工时、成本或分时数据，不能删除。')));
+      return;
+    }
+    final names = rows.map((row) => row.resource.name.trim()).toList();
+    final taskNames = rows
+        .expand((row) => row.tasks.map((task) => task.name))
+        .toSet()
+        .toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('删除 ${uids.length} 项资源'),
+        content: Text(
+          '确定删除「${names.join('、')}」？'
+          '${taskNames.isEmpty ? '' : '\n\n这会同时解除以下任务中的资源分配：${taskNames.join('、')}。'}'
+          '\n\n保存将替换原 MPP 文件，不会自动创建备份。',
+        ),
+        actions: [
+          LensButton('取消', onPressed: () => Navigator.pop(context, false)),
+          LensButton(
+            '删除并保存',
+            color: LensColors.of(context).red,
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => resourceMutationBusy = true);
+    try {
+      await widget.onResourceChange!(
+        MppResourceChange(operation: MppResourceOperation.delete, uids: uids),
+      );
+      if (mounted) {
+        setState(() {
+          resourceMutationBusy = false;
+          selectedResourceUids.clear();
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('资源已删除并保存到原文件。')));
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => resourceMutationBusy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is MppWriteException ? error.message : '删除资源失败，请重新打开项目检查。',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Widget _sheetAnalysis(

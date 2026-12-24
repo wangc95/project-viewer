@@ -40,6 +40,23 @@ class MppTaskWriterTest {
 
     @TempDir Path temp;
 
+    @Test void parsesResourceCrudContractAndRejectsAmbiguousBatches() throws Exception {
+        var add = MppResourceChange.parse(new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {"scope":"resource","operation":"add","uids":[],"name":"Worker","type":"work",
+                 "group":"Team","maxUnits":100,"standardRate":120,"rateUnit":"h"}
+                """));
+        assertEquals(MppResourceChange.Operation.ADD, add.operation());
+        assertEquals("Worker", add.name());
+        assertEquals(1, MppResourceChange.rateFormat(add.rateUnit()));
+        var edit = MppResourceChange.parse(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                "{\"scope\":\"resource\",\"operation\":\"edit\",\"uids\":[7,8],\"maxUnits\":75}"));
+        assertEquals(List.of(7, 8), edit.uids());
+        assertThrows(java.io.IOException.class, () -> MppResourceChange.parse(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                "{\"scope\":\"resource\",\"operation\":\"delete\",\"uids\":[7],\"name\":\"nope\"}")));
+        assertThrows(java.io.IOException.class, () -> MppResourceChange.parse(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                "{\"scope\":\"resource\",\"operation\":\"edit\",\"uids\":[7,7],\"name\":\"x\"}")));
+    }
+
     @Test void acceptsAddAndExplicitEmptyNoteButLeavesUnspecifiedEditFieldsAbsent() throws Exception {
         var add = change(ADD);
         assertEquals(LocalDate.of(2024, 2, 29), add.start());
@@ -54,6 +71,22 @@ class MppTaskWriterTest {
         assertNull(edit.finish());
         assertNull(edit.progress());
         assertNull(edit.name());
+        var colorEdit = change("""
+                {"operation":"edit", "uid":42, "fontColor":"#dc2626", "backgroundColor":"#fef3c7"}
+                """);
+        assertEquals("#DC2626", colorEdit.fontColor());
+        assertEquals("#FEF3C7", colorEdit.backgroundColor());
+        var colorClear = change("""
+                {"operation":"edit", "uid":42, "fontColor":"", "backgroundColor":""}
+                """);
+        assertEquals("", colorClear.fontColor());
+        assertEquals("", colorClear.backgroundColor());
+        fails(MPP_WRITE_INVALID, () -> change("""
+                {"operation":"edit", "uid":42, "fontColor":"red"}
+                """));
+        fails(MPP_WRITE_INVALID, () -> change("""
+                {"operation":"edit", "uid":42, "backgroundColor":"#123"}
+                """));
     }
 
     @ParameterizedTest

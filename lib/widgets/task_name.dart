@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/project.dart';
 import 'design_system.dart';
+import 'task_color_picker.dart';
 
 class TaskName extends StatelessWidget {
   const TaskName({
@@ -18,6 +19,7 @@ class TaskName extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = LensColors.of(context);
+    final customColor = parseTaskColor(task.fontColor);
     return LayoutBuilder(
       builder: (context, constraints) => Padding(
         padding: EdgeInsets.only(
@@ -74,11 +76,13 @@ class TaskName extends StatelessWidget {
                     fontWeight: task.summary
                         ? FontWeight.w600
                         : FontWeight.w400,
-                    color: task.critical && highlightCritical
-                        ? palette.isDark
-                              ? palette.red
-                              : const Color(0xFFB91C1C)
-                        : palette.ink,
+                    color:
+                        customColor ??
+                        (task.critical && highlightCritical
+                            ? palette.isDark
+                                  ? palette.red
+                                  : const Color(0xFFB91C1C)
+                            : palette.ink),
                   ),
                 ),
               ),

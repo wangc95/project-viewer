@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/project.dart';
 import '../models/task_column.dart';
 import '../widgets/design_system.dart';
+import '../widgets/task_color_picker.dart';
 import '../widgets/task_column_header.dart';
 import '../widgets/task_name.dart';
 
@@ -27,11 +28,13 @@ class TaskTableView extends StatefulWidget {
     this.columnFilters = const {},
     this.onColumnFilterChanged,
     this.onColumnWidthChanged,
+    this.onEditColor,
   });
   final Map<TaskColumn, double> columnWidths;
   final Map<TaskColumn, ColumnFilter> columnFilters;
   final void Function(TaskColumn, ColumnFilter?)? onColumnFilterChanged;
   final void Function(TaskColumn, double?)? onColumnWidthChanged;
+  final ValueChanged<ProjectTask>? onEditColor;
   final List<ProjectTask> tasks;
   final List<String> resourceOptions;
   final String? resourceFilter;
@@ -77,7 +80,9 @@ class _TaskTableViewState extends State<TaskTableView> {
       final widths = {
         for (final column in columns) column: _columnWidth(column),
       };
-      final columnsWidth = widths.values.fold(0.0, (sum, width) => sum + width);
+      final actionWidth = widget.onEditColor != null ? 40.0 : 0.0;
+      final columnsWidth =
+          widths.values.fold(0.0, (sum, width) => sum + width) + actionWidth;
       final width = constraints.maxWidth.isFinite
           ? math.max(columnsWidth, constraints.maxWidth)
           : columnsWidth;
@@ -178,47 +183,119 @@ class _TaskTableViewState extends State<TaskTableView> {
             onResourceFilterChanged: widget.onResourceFilterChanged,
           ),
         if (fillerWidth > 0) SizedBox(width: fillerWidth),
+        if (widget.onEditColor != null)
+          SizedBox(
+            width: 40,
+            child: Tooltip(
+              message: '字体与背景颜色',
+              child: Icon(
+                Icons.palette_outlined,
+                size: 15,
+                color: palette.muted,
+              ),
+            ),
+          ),
       ],
     ),
   );
+
+  Future<void> _showRowMenu(BuildContext context, Offset position, ProjectTask task) async {
+    final editColor = widget.onEditColor;
+    if (editColor == null || task.uid == null) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: 'color',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.palette_outlined, size: 16),
+              SizedBox(width: 8),
+              Text('设置字体和背景颜色', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (selected == 'color') editColor(task);
+  }
 
   Widget _row(
     ProjectTask task,
     List<TaskColumn> columns,
     Map<TaskColumn, double> widths,
     double fillerWidth,
-  ) => Material(
-    color: widget.selectedId == task.id
-        ? palette.lavender
-        : task.summary
-        ? palette.surfaceVariant
-        : palette.surface,
-    child: InkWell(
-      onTap: () => widget.onSelect(task),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.rowBorder)),
-        ),
-        child: Row(
-          children: [
-            for (final column in columns)
-              _rowCell(task, column, widths[column]!),
-            if (fillerWidth > 0) SizedBox(width: fillerWidth),
-          ],
+  ) {
+    final customBg = parseTaskColor(task.backgroundColor);
+    final customFg = parseTaskColor(task.fontColor);
+    final background = widget.selectedId == task.id
+        ? (customBg != null
+              ? Color.alphaBlend(
+                  palette.primary.withValues(alpha: .14),
+                  customBg,
+                )
+              : palette.lavender)
+        : customBg ?? (task.summary ? palette.surfaceVariant : palette.surface);
+    return Material(
+      color: background,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: widget.onEditColor != null && task.uid != null
+            ? (details) => _showRowMenu(context, details.globalPosition, task)
+            : null,
+        child: InkWell(
+          onTap: () => widget.onSelect(task),
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: palette.rowBorder)),
+            ),
+            child: Row(
+              children: [
+                for (final column in columns)
+                  _rowCell(task, column, widths[column]!, customFg),
+                if (fillerWidth > 0) SizedBox(width: fillerWidth),
+                if (widget.onEditColor != null)
+                  SizedBox(
+                    width: 40,
+                    child: task.uid == null
+                        ? const SizedBox.shrink()
+                        : IconButton(
+                            tooltip: '设置字体和背景颜色',
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.palette_outlined,
+                              size: 15,
+                              color: customFg ?? palette.muted,
+                            ),
+                            onPressed: () => widget.onEditColor!(task),
+                          ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _rowCell(
     ProjectTask task,
     TaskColumn column,
     double width,
+    Color? fontColor,
   ) => switch (column) {
     TaskColumn.id => _cell(
       '${task.id}',
       width,
-      color: palette.muted,
+      color: fontColor ?? palette.muted,
       center: true,
     ),
     TaskColumn.mode => SizedBox(
@@ -245,17 +322,17 @@ class _TaskTableViewState extends State<TaskTableView> {
         ),
       ),
     ),
-    TaskColumn.duration => _cell(task.duration, width),
-    TaskColumn.start => _cell(dateLabel(task.start), width),
-    TaskColumn.finish => _cell(dateLabel(task.finish), width),
+    TaskColumn.duration => _cell(task.duration, width, color: fontColor),
+    TaskColumn.start => _cell(dateLabel(task.start), width, color: fontColor),
+    TaskColumn.finish => _cell(dateLabel(task.finish), width, color: fontColor),
     TaskColumn.predecessor => _cell(
       task.predecessor.isEmpty ? '—' : task.predecessor,
       width,
-      color: palette.primary,
+      color: fontColor ?? palette.primary,
     ),
     TaskColumn.resource => SizedBox(
       width: width,
-      child: _resource(task.resource),
+      child: _resource(task.resource, fontColor: fontColor),
     ),
     TaskColumn.progress => SizedBox(
       width: width,
@@ -281,7 +358,9 @@ class _TaskTableViewState extends State<TaskTableView> {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
-                    color: task.progress == 100 ? palette.green : palette.muted,
+                    color:
+                        fontColor ??
+                        (task.progress == 100 ? palette.green : palette.muted),
                   ),
                 ),
               ),
@@ -295,13 +374,13 @@ class _TaskTableViewState extends State<TaskTableView> {
           ? '${task.progress == 100 ? '已完成' : '阶段汇总'} · ${task.duration}'
           : task.notes,
       width,
-      color: palette.muted,
+      color: fontColor ?? palette.muted,
     ),
   };
 
-  Widget _resource(String name) {
+  Widget _resource(String name, {Color? fontColor}) {
     if (name.isEmpty) {
-      return Text('—', style: TextStyle(color: palette.muted));
+      return Text('—', style: TextStyle(color: fontColor ?? palette.muted));
     }
     return Row(
       children: [
@@ -329,7 +408,7 @@ class _TaskTableViewState extends State<TaskTableView> {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: palette.text),
+            style: TextStyle(fontSize: 11, color: fontColor ?? palette.text),
           ),
         ),
         const SizedBox(width: 8),

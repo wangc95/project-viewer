@@ -1,3 +1,4 @@
+import '../models/mpp_resource_change.dart';
 import '../models/mpp_task_change.dart';
 import '../models/project.dart';
 import 'mpp_edit_stub.dart' if (dart.library.io) 'mpp_edit_io.dart' as platform;
@@ -34,4 +35,5 @@ abstract class MppEditSession {
   );
 
   Future<MppSaveResult> save(MppTaskChange change);
+  Future<MppSaveResult> saveResource(MppResourceChange change);
 }

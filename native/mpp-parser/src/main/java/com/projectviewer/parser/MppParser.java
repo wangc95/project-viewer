@@ -1,6 +1,7 @@
 package com.projectviewer.parser;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.Color;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,15 +9,18 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import org.mpxj.Duration;
+import org.mpxj.FieldType;
 import org.mpxj.ProjectCalendar;
 import org.mpxj.ProjectFile;
 import org.mpxj.Rate;
@@ -24,10 +28,16 @@ import org.mpxj.Relation;
 import org.mpxj.Resource;
 import org.mpxj.ResourceAssignment;
 import org.mpxj.Task;
+import org.mpxj.TaskField;
 import org.mpxj.TimeUnit;
+import org.mpxj.View;
+import org.mpxj.ViewState;
 import org.mpxj.AssignmentField;
 import org.mpxj.TimephasedWork;
+import org.mpxj.mpp.BackgroundPattern;
+import org.mpxj.mpp.GanttChartView;
 import org.mpxj.mpp.MPPReader;
+import org.mpxj.mpp.TableFontStyle;
 
 /** Isolated, read-only MPP reader. Does not use UniversalProjectReader or load subprojects. */
 public final class MppParser {
@@ -70,19 +80,93 @@ public final class MppParser {
             }
         }
         MPPReader reader = new MPPReader();
-        reader.setReadPresentationData(false);
+        reader.setReadPresentationData(true);
         reader.setRespectPasswordProtection(true);
         ProjectFile project = reader.read(input.toFile());
         if (project.getTasks().size() > MAX_TASKS) throw new IOException("Task limit");
         return project;
     }
 
+    record TaskStyle(String fontColor, String backgroundColor) { }
+
+    static Map<Integer, TaskStyle> extractTaskStyles(ProjectFile project) {
+        GanttChartView view = primaryGanttView(project);
+        if (view == null) return Map.of();
+        TableFontStyle[] styles = view.getTableFontStyles();
+        if (styles == null || styles.length == 0) return Map.of();
+        Map<Integer, String> rowFonts = new HashMap<>(), rowBgs = new HashMap<>();
+        Map<Integer, String> nameFonts = new HashMap<>(), nameBgs = new HashMap<>();
+        for (TableFontStyle style : styles) {
+            if (style == null) continue;
+            int rowUid = style.getRowUniqueID();
+            if (rowUid <= 0) continue;
+            FieldType field = style.getFieldType();
+            boolean wholeRow = field == null;
+            boolean nameCell = field == TaskField.NAME;
+            if (!wholeRow && !nameCell) continue;
+            Map<Integer, String> fonts = wholeRow ? rowFonts : nameFonts;
+            Map<Integer, String> bgs = wholeRow ? rowBgs : nameBgs;
+            if (style.getColorChanged()) {
+                Color color = style.getColor();
+                if (color != null) fonts.put(rowUid, hexColor(color));
+                else fonts.remove(rowUid);
+            }
+            if (style.getBackgroundPatternChanged() && style.getBackgroundPattern() == BackgroundPattern.TRANSPARENT) {
+                bgs.remove(rowUid);
+            } else if (style.getBackgroundColorChanged()) {
+                Color bg = style.getBackgroundColor();
+                if (bg != null && style.getBackgroundPattern() != BackgroundPattern.TRANSPARENT) {
+                    bgs.put(rowUid, hexColor(bg));
+                } else {
+                    bgs.remove(rowUid);
+                }
+            }
+        }
+        Set<Integer> uids = new HashSet<>();
+        uids.addAll(rowFonts.keySet());
+        uids.addAll(rowBgs.keySet());
+        uids.addAll(nameFonts.keySet());
+        uids.addAll(nameBgs.keySet());
+        if (uids.isEmpty()) return Map.of();
+        Map<Integer, TaskStyle> result = new HashMap<>();
+        for (Integer uid : uids) {
+            String font = rowFonts.containsKey(uid) ? rowFonts.get(uid) : nameFonts.get(uid);
+            String bg = rowBgs.containsKey(uid) ? rowBgs.get(uid) : nameBgs.get(uid);
+            if (font != null || bg != null) result.put(uid, new TaskStyle(font, bg));
+        }
+        return result;
+    }
+
+    private static GanttChartView primaryGanttView(ProjectFile project) {
+        if (project.getViews() == null) return null;
+        ViewState state = project.getViews().getViewState();
+        String activeName = state == null ? null : state.getViewName();
+        GanttChartView byDefault = null;
+        GanttChartView first = null;
+        for (View view : project.getViews()) {
+            if (!(view instanceof GanttChartView gantt)) continue;
+            if (first == null) first = gantt;
+            if (activeName != null && activeName.equals(gantt.getName())) return gantt;
+            if (byDefault == null && (Objects.equals(gantt.getID(), 1)
+                    || "Gantt Chart".equalsIgnoreCase(gantt.getName())
+                    || "甘特图".equals(gantt.getName()))) {
+                byDefault = gantt;
+            }
+        }
+        return byDefault != null ? byDefault : first;
+    }
+
+    static String hexColor(Color color) {
+        return String.format(Locale.ROOT, "#%02X%02X%02X", color.getRed(), color.getGreen(), color.getBlue());
+    }
+
     static Map<String, Object> projectJson(ProjectFile project) throws IOException {
         List<Map<String, Object>> tasks = new ArrayList<>();
+        Map<Integer, TaskStyle> styles = extractTaskStyles(project);
         int skipped = 0;
         // Use tree order instead of raw file storage order, retaining outline hierarchy.
         for (Task task : project.getChildTasks()) {
-            skipped += appendTask(task, project, tasks);
+            skipped += appendTask(task, project, styles, tasks);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("schemaVersion", 1);
@@ -237,7 +321,8 @@ public final class MppParser {
         return parent == null ? 0 : parent;
     }
 
-    private static int appendTask(Task task, ProjectFile project, List<Map<String, Object>> tasks) throws IOException {
+    private static int appendTask(Task task, ProjectFile project, Map<Integer, TaskStyle> styles,
+                                  List<Map<String, Object>> tasks) throws IOException {
         int skipped = 0;
         if (task.getOutlineLevel() != null && task.getOutlineLevel() > 128) throw new IOException("Outline depth limit");
         boolean projectSummary = Objects.equals(task.getUniqueID(), 0);
@@ -292,12 +377,17 @@ public final class MppParser {
                     item.put("baselineStart", task.getBaselineStart().toString());
                     item.put("baselineFinish", task.getBaselineFinish().toString());
                 }
+                TaskStyle style = task.getUniqueID() == null ? null : styles.get(task.getUniqueID());
+                if (style != null) {
+                    if (style.fontColor() != null) item.put("fontColor", style.fontColor());
+                    if (style.backgroundColor() != null) item.put("backgroundColor", style.backgroundColor());
+                }
                 tasks.add(item);
             }
         }
         if (tasks.size() > MAX_TASKS) throw new IOException("Task limit");
         // MPXJ child tasks are only the tree embedded in this file; no subproject expansion.
-        for (Task child : task.getChildTasks()) skipped += appendTask(child, project, tasks);
+        for (Task child : task.getChildTasks()) skipped += appendTask(child, project, styles, tasks);
         return skipped;
     }
 }

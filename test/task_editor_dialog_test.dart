@@ -47,7 +47,11 @@ Project _project({List<ProjectTask> tasks = const [], bool full = true}) =>
       sourceFormat: 'MPP',
       hasTaskOptions: full,
       tasks: tasks,
-      resources: const [ProjectResource(uid: 120, id: 12, name: '项目资源')],
+      resources: const [
+        ProjectResource(uid: 120, id: 12, name: '项目资源'),
+        ProjectResource(uid: 121, id: 13, name: ''),
+        ProjectResource(uid: 122, id: 14, name: '   '),
+      ],
       taskReferences: const [
         ProjectTaskReference(
           uid: 900,
@@ -235,7 +239,11 @@ void main() {
         return null;
       },
     );
-    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.text('开始日期'), findsNothing);
+    expect(find.text('完成日期'), findsNothing);
+    expect(find.text('完成百分比'), findsNothing);
+    expect(find.text('字体颜色'), findsOneWidget);
+    expect(find.text('背景颜色'), findsOneWidget);
     await _enter(tester, '任务名称', '汇总标题');
     await _enter(tester, '备注', '');
     await _save(tester);
@@ -403,7 +411,7 @@ void main() {
       final changes = <MppTaskChange>[];
       final task = _task(
         parentUid: 0,
-        resourceUids: const [990],
+        resourceUids: const [990, 121],
         dependencies: const [
           TaskDependency(
             id: 17,
@@ -433,6 +441,15 @@ void main() {
             .value,
         isTrue,
       );
+      expect(find.text('项目资源（ID 12 · UID 120）'), findsOneWidget);
+      expect(
+        find.widgetWithText(CheckboxListTile, '（ID 13 · UID 121）'),
+        findsNothing,
+      );
+      expect(
+        find.widgetWithText(CheckboxListTile, '（ID 14 · UID 122）'),
+        findsNothing,
+      );
       await _enter(tester, '搜索资源或输入新资源名称', '项目资源');
       await _tapText(tester, '项目资源（ID 12 · UID 120）');
       expect(find.textContaining('新建并分配'), findsNothing);
@@ -459,6 +476,7 @@ void main() {
       expect(change.parentUid, isNull);
       expect(change.resources?.map((choice) => choice.toJson()), [
         {'uid': 990},
+        {'uid': 121},
         {'uid': 120},
         {'name': '新技术员'},
       ]);

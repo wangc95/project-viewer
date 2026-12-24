@@ -357,6 +357,8 @@ void main() {
 
       GanttView gantt() => tester.widget<GanttView>(find.byType(GanttView));
       await mount(project);
+      await tester.tap(find.text('甘特图'));
+      await tester.pumpAndSettle();
       final initial = gantt().tasks;
       gantt().onSelect(project.tasks.last);
       await tester.pumpAndSettle();

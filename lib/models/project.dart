@@ -23,6 +23,8 @@ class ProjectTask {
     this.dependencies = const [],
     this.parentUid,
     this.resourceUids = const [],
+    this.fontColor,
+    this.backgroundColor,
   });
   final int id;
   final int? uid, parentUid;
@@ -32,6 +34,7 @@ class ProjectTask {
   final int progress, level;
   final bool summary, milestone, critical;
   final String resource, predecessor, notes;
+  final String? fontColor, backgroundColor;
   final double? durationDays;
   final DateTime? baselineStart, baselineFinish;
   final List<TaskDependency> dependencies;
@@ -364,6 +367,17 @@ class Project {
           baselineFinish = null;
         }
       }
+      String? taskColor(Object? value, String label) {
+        if (value == null) return null;
+        if (value is! String) throw FormatException('MPP $label 字段无效。');
+        final trimmed = value.trim();
+        if (trimmed.isEmpty) return null;
+        if (!RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(trimmed)) {
+          throw FormatException('MPP $label 字段无效。');
+        }
+        return trimmed.toUpperCase();
+      }
+
       tasks.add(
         ProjectTask(
           id: id,
@@ -382,6 +396,8 @@ class Project {
           critical: raw['critical'] == true,
           resource: raw['resource'] as String? ?? '',
           notes: raw['notes'] as String? ?? '',
+          fontColor: taskColor(raw['fontColor'], '任务字体颜色'),
+          backgroundColor: taskColor(raw['backgroundColor'], '任务背景颜色'),
           durationDays: (raw['durationDays'] as num?)?.toDouble(),
           baselineStart: baselineStart,
           baselineFinish: baselineFinish,

@@ -43,6 +43,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('甘特图'));
+    await tester.pumpAndSettle();
     GanttView gantt() => tester.widget<GanttView>(find.byType(GanttView));
     final initial = gantt().tasks;
     gantt().onColumnWidthChanged!(TaskColumn.name, 400);

@@ -5,12 +5,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../models/mpp_resource_change.dart';
 import '../models/mpp_task_change.dart';
 import '../models/project.dart';
 import '../models/resource_usage.dart';
 import '../models/task_column.dart';
 import '../services/mpp_edit_session.dart';
 import '../widgets/design_system.dart';
+import '../widgets/task_color_picker.dart';
 import '../widgets/task_editor_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/window_controls.dart';
@@ -18,7 +20,7 @@ import 'gantt_view.dart';
 import 'resource_view.dart';
 import 'task_table_view.dart';
 
-enum ProjectView { gantt, table, resource }
+enum ProjectView { table, gantt, resource }
 
 enum TaskFilter { all, active, done, pending, critical, milestones }
 
@@ -202,6 +204,7 @@ class WorkspaceScreen extends StatefulWidget {
     this.themeMode = ThemeMode.system,
     this.onCycleTheme,
     this.onTaskChange,
+    this.onResourceChange,
     this.onTaskDialogChanged,
     this.writeHint,
     this.opening = false,
@@ -212,6 +215,7 @@ class WorkspaceScreen extends StatefulWidget {
   final ThemeMode themeMode;
   final VoidCallback? onCycleTheme;
   final Future<MppSaveResult> Function(MppTaskChange)? onTaskChange;
+  final Future<MppSaveResult> Function(MppResourceChange)? onResourceChange;
   final ValueChanged<bool>? onTaskDialogChanged;
   final String? writeHint;
   @override
@@ -222,7 +226,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   LensPalette get colors => LensColors.of(context);
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
-  ProjectView view = ProjectView.gantt;
+  ProjectView view = ProjectView.table;
   final resourceViewKey = GlobalKey<ResourceViewState>();
   TaskFilter filter = TaskFilter.all;
   Set<int> collapsed = const <int>{};
@@ -378,6 +382,24 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
   });
 
+  Future<void> _editTaskColor(ProjectTask task) => _taskDialog(() async {
+    if (task.uid == null) return;
+    final saved = await showTaskColorDialog(
+      context: context,
+      task: task,
+      fileName: widget.project.name,
+      onSave: (change) async {
+        try {
+          await widget.onTaskChange!(change);
+          return null;
+        } on MppWriteException catch (error) {
+          return error.message;
+        }
+      },
+    );
+    if (saved == true && mounted) _showSaved('任务颜色已更新');
+  });
+
   String? _deleteBlocked(ProjectTask task) {
     if (task.summary) return '不能删除汇总任务。';
     if (widget.project.tasks.any(
@@ -489,6 +511,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     key: resourceViewKey,
                     project: widget.project,
                     onSelectTask: select,
+                    onResourceChange: widget.onResourceChange == null
+                        ? null
+                        : (change) async {
+                            await widget.onResourceChange!(change);
+                          },
                   )
                 : view == ProjectView.gantt
                 ? GanttView(
@@ -531,6 +558,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     onResourceFilterChanged: (value) =>
                         setState(() => resourceFilter = value),
                     showNotes: showNotes,
+                    onEditColor: widget.onTaskChange != null && !widget.opening
+                        ? _editTaskColor
+                        : null,
                   ),
           ),
           if (view != ProjectView.resource) _statusBar(tasks),
@@ -642,8 +672,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          _tab('甘特图', Icons.view_timeline_outlined, ProjectView.gantt),
           _tab('任务表', Icons.table_chart_outlined, ProjectView.table),
+          _tab('甘特图', Icons.view_timeline_outlined, ProjectView.gantt),
           _tab('资源', Icons.people_outline, ProjectView.resource),
           for (final tab in [
             ('日历', Icons.calendar_month_outlined),
@@ -1205,6 +1235,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     task.resource.isEmpty ? '未分配' : task.resource,
                     Icons.person_outline,
                   ),
+                  _detailColorRow(
+                    '字体颜色',
+                    task.fontColor,
+                    Icons.format_color_text_rounded,
+                  ),
+                  _detailColorRow(
+                    '背景颜色',
+                    task.backgroundColor,
+                    Icons.format_color_fill_rounded,
+                  ),
                   const SizedBox(height: 20),
                   const Text(
                     '备注',
@@ -1297,6 +1337,27 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             value,
             textAlign: TextAlign.right,
             style: const TextStyle(fontSize: 12),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _detailColorRow(String label, String? hex, IconData icon) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Row(
+      children: [
+        Icon(icon, size: 16, color: colors.muted),
+        const SizedBox(width: 10),
+        Text(label, style: TextStyle(fontSize: 12, color: colors.text)),
+        const Spacer(),
+        TaskColorSwatch(color: parseTaskColor(hex), size: 14),
+        const SizedBox(width: 6),
+        Text(
+          hex ?? '默认',
+          style: TextStyle(
+            fontSize: 12,
+            color: hex == null ? colors.muted : colors.ink,
           ),
         ),
       ],

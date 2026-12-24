@@ -210,6 +210,8 @@ void main() {
     tester,
   ) async {
     await openWorkspace(tester);
+    await tester.tap(find.text('甘特图'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('折叠所有阶段'));
     await tester.pumpAndSettle();
     expect(visibleIds(tester), [1]);

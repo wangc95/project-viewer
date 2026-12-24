@@ -182,7 +182,9 @@ class TaskRelationshipOptions {
     final known = [
       for (final uid in originalUids)
         if (!_resources.containsKey(uid)) item(MppResourceChoice.existing(uid)),
-      for (final uid in _resources.keys) item(MppResourceChoice.existing(uid)),
+      for (final resource in _resources.values)
+        if (resource.name.trim().isNotEmpty)
+          item(MppResourceChoice.existing(resource.uid)),
     ];
     return _showPicker<List<MppResourceChoice>, MppResourceChoice>(
       context,
