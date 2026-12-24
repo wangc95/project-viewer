@@ -193,6 +193,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     if (!mounted) return;
     unawaited(_loadRecentDocuments());
     unawaited(_listenForFiles());
+    unawaited(ProjectImporter.prewarmMpp());
   }
 
   @override
@@ -222,24 +223,69 @@ class _ProjectHomeState extends State<ProjectHome> {
       await _projectModalClosed!.future;
     }
     if (!mounted || busy) return;
+    final localPath = path.startsWith('file:')
+        ? Uri.parse(path).toFilePath()
+        : path;
+    final name = localPath.split(RegExp(r'[/\\]')).last;
+    final ext = name.split('.').last.toLowerCase();
+    if (ProjectImporter.supportsMpp && (ext == 'mpp' || ext == 'mpt')) {
+      await _openMppPath(localPath, name);
+      return;
+    }
     setState(() => busy = true);
     try {
-      final localPath = path.startsWith('file:')
-          ? Uri.parse(path).toFilePath()
-          : path;
       final bytes = await recent_file.readRecentFile(localPath);
       if (!mounted) return;
       setState(() => busy = false);
-      await openBytes(
-        bytes,
-        localPath.split(RegExp(r'[/\\]')).last,
-        sourcePath: localPath,
-      );
+      await openBytes(bytes, name, sourcePath: localPath);
     } on ProjectImportException catch (error) {
       if (mounted) showInformation(context, '无法打开项目', error.message);
     } catch (_) {
       if (mounted) {
         showInformation(context, '无法打开文件', '文件可能已被移动、删除或无法读取。\n\n$path');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _openMppPath(String localPath, String name) async {
+    while (mounted && _projectModalClosed != null) {
+      await _projectModalClosed!.future;
+    }
+    if (!mounted || busy) return;
+    setState(() => busy = true);
+    try {
+      final size = await recent_file.localFileLength(localPath);
+      if (!mounted) return;
+      if (size == 0) {
+        throw const ProjectImportException('文件为空，请选择有效项目文件。');
+      }
+      if (size > 200 * 1024 * 1024) {
+        showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
+        return;
+      }
+      final parsed = await ProjectImporter.readFile(localPath, name: name);
+      if (!mounted) return;
+      await _activateProject(
+        parsed,
+        sizeBytes: size,
+        sourcePath: localPath,
+        isMpp: name.toLowerCase().endsWith('.mpp'),
+      );
+    } on ProjectImportException catch (error) {
+      if (mounted) showInformation(context, '无法打开项目', error.message);
+    } on FormatException catch (error) {
+      if (mounted) {
+        showInformation(
+          context,
+          '项目文件无效',
+          '无法读取此项目。请确认文件完整且格式正确。\n\n${error.message.length > 180 ? error.message.substring(0, 180) : error.message}',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        showInformation(context, '无法打开文件', '文件可能已被移动、删除或无法读取。\n\n$localPath');
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -294,8 +340,17 @@ class _ProjectHomeState extends State<ProjectHome> {
         showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
         return;
       }
+      final path = file.path;
+      final ext = file.name.split('.').last.toLowerCase();
+      if (ProjectImporter.supportsMpp &&
+          path != null &&
+          path.isNotEmpty &&
+          (ext == 'mpp' || ext == 'mpt')) {
+        await _openMppPath(path, file.name);
+        return;
+      }
       final bytes = await file.readAsBytes();
-      await openBytes(bytes, file.name, sourcePath: file.path);
+      await openBytes(bytes, file.name, sourcePath: path);
     } catch (_) {
       if (mounted) {
         showInformation(context, '无法打开文件', '文件选择器未能读取此文件，请尝试将文件拖拽到欢迎页。');
@@ -322,46 +377,13 @@ class _ProjectHomeState extends State<ProjectHome> {
     try {
       final parsed = await ProjectImporter.read(bytes, name);
       if (!mounted) return;
-      MppEditSession? session;
-      String? writeHint;
-      if (name.toLowerCase().endsWith('.mpp')) {
-        if (sourcePath == null || sourcePath.isEmpty) {
-          writeHint = '无法获取原文件路径，请从桌面版打开本地 MPP 文件。';
-        } else {
-          try {
-            session = await MppEditSession.open(
-              sourcePath,
-              parsed,
-              await compute(_mppFingerprint, bytes),
-              configuration: await MppWriterSettings.load(),
-            );
-          } on MppWriteException catch (error) {
-            writeHint = error.message;
-          } on MppWriterSettingsException catch (error) {
-            writeHint = '${error.message} 请返回欢迎页检查设置。';
-          }
-        }
-      }
-      if (!mounted) return;
-      setState(() {
-        project = parsed;
-        _documentId = Object();
-        _sourcePath = sourcePath;
-        _editSession = session;
-        _writeHint = writeHint;
-      });
-      if (sourcePath != null && sourcePath.isNotEmpty && !parsed.isDemo) {
-        await _recordRecent(sourcePath, parsed, bytes.length);
-      }
-      if (parsed.skippedTasks > 0 && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '已读取 ${parsed.tasks.length} 条任务；${parsed.skippedTasks} 条没有有效日期的任务未显示。',
-            ),
-          ),
-        );
-      }
+      await _activateProject(
+        parsed,
+        sizeBytes: bytes.length,
+        sourcePath: sourcePath,
+        bytes: bytes,
+        isMpp: name.toLowerCase().endsWith('.mpp'),
+      );
     } on ProjectImportException catch (error) {
       if (mounted) showInformation(context, '无法打开项目', error.message);
     } on FormatException catch (error) {
@@ -379,6 +401,107 @@ class _ProjectHomeState extends State<ProjectHome> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> _activateProject(
+    Project parsed, {
+    required int sizeBytes,
+    required bool isMpp,
+    String? sourcePath,
+    Uint8List? bytes,
+  }) async {
+    final documentId = Object();
+    final hasPath = sourcePath != null && sourcePath.isNotEmpty;
+    final initialHint = isMpp
+        ? (hasPath ? '正在检查写回权限…' : '无法获取原文件路径，请从桌面版打开本地 MPP 文件。')
+        : null;
+    setState(() {
+      project = parsed;
+      _documentId = documentId;
+      _sourcePath = sourcePath;
+      _editSession = null;
+      _writeHint = initialHint;
+    });
+    if (hasPath && !parsed.isDemo) {
+      await _recordRecent(sourcePath, parsed, sizeBytes);
+    }
+    if (parsed.skippedTasks > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已读取 ${parsed.tasks.length} 条任务；${parsed.skippedTasks} 条没有有效日期的任务未显示。',
+          ),
+        ),
+      );
+    }
+    if (isMpp && hasPath) {
+      unawaited(
+        _probeEditSession(
+          documentId: documentId,
+          sourcePath: sourcePath,
+          parsed: parsed,
+          bytes: bytes,
+        ),
+      );
+    }
+  }
+
+  Future<void> _probeEditSession({
+    required Object documentId,
+    required String sourcePath,
+    required Project parsed,
+    Uint8List? bytes,
+  }) async {
+    MppEditSession? session;
+    String? writeHint;
+    try {
+      final configuration = await MppWriterSettings.load();
+      if (!mounted || !identical(_documentId, documentId)) return;
+      // Fail fast on missing config or old MPP formats before hashing the file.
+      if (parsed.mppFileType != 14 ||
+          parsed.tasks.any((task) => task.uid == null)) {
+        throw const MppWriteException('仅支持使用 Project 2010 及更新格式的 MPP 文件。');
+      }
+      if (configuration.isEmpty) {
+        throw const MppWriteException(
+          '请在欢迎页设置中配置 Aspose.Tasks for Java 的 JAR 和有效许可证后重新打开项目。',
+        );
+      }
+      final validated = MppWriterConfiguration(
+        jarPath: await validateMppWriterFile(
+          configuration.jarPath,
+          MppWriterFile.jar,
+        ),
+        licensePath: await validateMppWriterFile(
+          configuration.licensePath,
+          MppWriterFile.license,
+        ),
+      );
+      if (!mounted || !identical(_documentId, documentId)) return;
+      final digest = bytes != null
+          ? await compute(_mppFingerprint, bytes)
+          : await recent_file.localFileSha256(sourcePath);
+      if (!mounted || !identical(_documentId, documentId)) return;
+      session = await MppEditSession.open(
+        sourcePath,
+        parsed,
+        digest,
+        configuration: validated,
+      );
+    } on MppWriteException catch (error) {
+      writeHint = error.message;
+    } on MppWriterSettingsException catch (error) {
+      writeHint = '${error.message}请在欢迎页设置中检查写入配置，然后重新打开项目。';
+    } on ProjectImportException catch (error) {
+      writeHint = error.message;
+    } catch (_) {
+      writeHint = '无法访问原文件或写入组件，请检查文件权限。';
+    }
+    if (!mounted || !identical(_documentId, documentId)) return;
+    setState(() {
+      _editSession = session;
+      _writeHint = writeHint;
+    });
   }
 
   Future<void> _recordRecent(String path, Project document, int size) async {
@@ -476,6 +599,7 @@ class _ProjectHomeState extends State<ProjectHome> {
               onDrop: (bytes, name) => openBytes(bytes, name),
               onDropWithPath: (bytes, name, path) =>
                   openBytes(bytes, name, sourcePath: path),
+              onDropPath: (path, name) => _openMppPath(path, name),
               recentDocuments: recentDocuments,
               onOpenRecent: _openRecent,
               onOpenDemo: () {

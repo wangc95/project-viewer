@@ -112,4 +112,30 @@ void main() {
       throwsA(isA<ProjectImportException>()),
     );
   }, skip: ready ? false : '需要构建本地解析器');
+  test(
+    'direct-path readFile parses real MPP and recovers after errors',
+    () async {
+      final baseline = await ProjectImporter.readFile(
+        'test/fixtures/mpp/baseline.mpp',
+      );
+      expect(baseline.name, 'baseline.mpp');
+      expect(baseline.tasks.length, 14);
+      await expectLater(
+        ProjectImporter.readFile('test/fixtures/mpp/password.mpp'),
+        throwsA(isA<ProjectImportException>()),
+      );
+      await expectLater(
+        ProjectImporter.readFile('test/fixtures/mpp/does-not-exist.mpp'),
+        throwsA(isA<ProjectImportException>()),
+      );
+      // Worker remains healthy and reusable after failed parses.
+      final modern = await ProjectImporter.readFile(
+        'test/fixtures/mpp/project2019.mpp',
+        name: '自定义名称.mpp',
+      );
+      expect(modern.name, '自定义名称.mpp');
+      expect(modern.tasks.length, 30);
+    },
+    skip: ready ? false : '需要构建本地解析器',
+  );
 }

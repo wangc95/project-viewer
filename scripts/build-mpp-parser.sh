@@ -60,7 +60,24 @@ if ! runtime_matches_host; then
   "$JDK/bin/jlink" --add-modules java.base,java.desktop,java.logging,java.xml,java.sql,java.naming,jdk.unsupported,jdk.charsets \
     --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output "$OUTPUT/runtime"
 fi
+if [[ ! -f "$OUTPUT/runtime/lib/server/classes.jsa" ]]; then
+  "$OUTPUT/runtime/bin/java" -Xshare:dump >/dev/null 2>&1 || true
+fi
 cp "$JDK/release" "$OUTPUT/licenses/JAVA-release.txt"
 python3 "$ROOT/scripts/parser-licenses.py" "$OUTPUT"
-"$OUTPUT/runtime/bin/java" -Xmx512m -Djava.awt.headless=true -cp "$OUTPUT/projectviewer-mpp-parser.jar:$OUTPUT/lib/*"   com.projectviewer.parser.MppParser "$ROOT/test/fixtures/mpp/baseline.mpp" "$ROOT/build/mpp-parser-smoke.json"
+# Build a deterministic sorted relative classpath so AppCDS remains valid after relocation.
+SORTED_CP="projectviewer-mpp-parser.jar"
+while IFS= read -r jar; do
+  SORTED_CP="$SORTED_CP:lib/$jar"
+done < <(cd "$OUTPUT/lib" && LC_ALL=C ls -1 *.jar)
+rm -f "$OUTPUT/mpp-parser.jsa"
+if ! (cd "$OUTPUT" && ./runtime/bin/java -Xmx512m -Djava.awt.headless=true \
+    -XX:ArchiveClassesAtExit=mpp-parser.jsa \
+    -cp "$SORTED_CP" com.projectviewer.parser.MppParser \
+    "$ROOT/test/fixtures/mpp/baseline.mpp" "$ROOT/build/mpp-parser-smoke.json"); then
+  rm -f "$OUTPUT/mpp-parser.jsa"
+  (cd "$OUTPUT" && ./runtime/bin/java -Xmx512m -Djava.awt.headless=true \
+    -cp "$SORTED_CP" com.projectviewer.parser.MppParser \
+    "$ROOT/test/fixtures/mpp/baseline.mpp" "$ROOT/build/mpp-parser-smoke.json")
+fi
 echo "本地 MPP 解析器已生成：$OUTPUT"

@@ -1,8 +1,19 @@
 package com.projectviewer.parser;
 
+import com.fasterxml.jackson.core.JsonEncoding;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Color;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -11,14 +22,14 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.LinkedHashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.TreeMap;
 import org.mpxj.Duration;
 import org.mpxj.FieldType;
 import org.mpxj.ProjectCalendar;
@@ -43,17 +54,22 @@ import org.mpxj.mpp.TableFontStyle;
 public final class MppParser {
     private static final long MAX_INPUT = 200L * 1024 * 1024;
     private static final int MAX_TASKS = 100_000;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private MppParser() { }
 
     public static void main(String[] args) {
+        if (args.length == 1 && "--worker".equals(args[0])) {
+            runWorker();
+            return;
+        }
         if (args.length != 2) {
             System.err.println("USAGE: MppParser input.mpp output.json");
             System.exit(2);
         }
         Path output = Path.of(args[1]);
         try {
-            new ObjectMapper().writeValue(output.toFile(), parse(Path.of(args[0])));
+            parseToFile(Path.of(args[0]), output);
         } catch (Exception error) {
             try { Files.deleteIfExists(output); } catch (IOException ignored) { }
             // Do not print paths or file content, or bypass MPP password protection.
@@ -65,8 +81,70 @@ public final class MppParser {
         }
     }
 
+    private static void runWorker() {
+        PrintStream protocolOut = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+        PrintStream quiet = new PrintStream(OutputStream.nullOutputStream());
+        // Keep MPXJ/POI logs from corrupting the JSON-lines protocol or leaking data.
+        System.setOut(quiet);
+        System.setErr(quiet);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+            protocolOut.println("{\"ready\":true}");
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank()) continue;
+                JsonNode request;
+                try {
+                    request = JSON.readTree(line);
+                } catch (Exception error) {
+                    protocolOut.println("{\"ok\":false,\"code\":\"MPP_PARSE_FAILED\"}");
+                    continue;
+                }
+                String op = request.path("op").asText("");
+                if ("quit".equals(op)) {
+                    protocolOut.println("{\"ok\":true}");
+                    return;
+                }
+                if ("ping".equals(op)) {
+                    protocolOut.println("{\"ok\":true}");
+                    continue;
+                }
+                if (!"parse".equals(op)) {
+                    protocolOut.println("{\"ok\":false,\"code\":\"MPP_PARSE_FAILED\"}");
+                    continue;
+                }
+                String inputPath = request.path("input").asText("");
+                String outputPath = request.path("output").asText("");
+                if (inputPath.isEmpty() || outputPath.isEmpty()) {
+                    protocolOut.println("{\"ok\":false,\"code\":\"MPP_PARSE_FAILED\"}");
+                    continue;
+                }
+                Path output = Path.of(outputPath);
+                try {
+                    parseToFile(Path.of(inputPath), output);
+                    protocolOut.println("{\"ok\":true}");
+                } catch (Exception error) {
+                    try { Files.deleteIfExists(output); } catch (IOException ignored) { }
+                    protocolOut.println("{\"ok\":false,\"code\":\"MPP_PARSE_FAILED\"}");
+                } catch (OutOfMemoryError error) {
+                    try { Files.deleteIfExists(output); } catch (IOException ignored) { }
+                    protocolOut.println("{\"ok\":false,\"code\":\"MPP_RESOURCE_LIMIT\"}");
+                    System.exit(4);
+                }
+            }
+        } catch (IOException ignored) {
+            // Stdin closed by parent process; exit cleanly.
+        }
+    }
+
     public static Map<String, Object> parse(Path input) throws Exception {
         return projectJson(readProject(input));
+    }
+
+    static void parseToFile(Path input, Path output) throws Exception {
+        ProjectFile project = readProject(input);
+        try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(output), 64 * 1024)) {
+            writeProjectJson(project, out);
+        }
     }
 
     static ProjectFile readProject(Path input) throws Exception {
@@ -161,100 +239,133 @@ public final class MppParser {
     }
 
     static Map<String, Object> projectJson(ProjectFile project) throws IOException {
-        List<Map<String, Object>> tasks = new ArrayList<>();
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream(16 * 1024);
+        writeProjectJson(project, buffer);
+        return JSON.readValue(buffer.toByteArray(), new TypeReference<>() { });
+    }
+
+    static void writeProjectJson(ProjectFile project, OutputStream output) throws IOException {
         Map<Integer, TaskStyle> styles = extractTaskStyles(project);
-        int skipped = 0;
-        // Use tree order instead of raw file storage order, retaining outline hierarchy.
-        for (Task task : project.getChildTasks()) {
-            skipped += appendTask(task, project, styles, tasks);
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schemaVersion", 1);
-        result.put("format", "MPP");
-        result.put("parser", "MPXJ 16.11.0");
-        result.put("mppFileType", project.getProjectProperties().getMppFileType());
-        var resources = new ArrayList<Map<String, Object>>();
-        for (Resource resource : project.getResources()) {
-            Integer uid = resource.getUniqueID();
-            if (uid != null && uid > 0 && !resource.getNull()) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("uid", uid);
-                item.put("id", resource.getID() == null ? uid : resource.getID());
-                item.put("name", Objects.toString(resource.getName(), ""));
-                if (resource.getType() != null) item.put("type", resource.getType().name().toLowerCase());
-                putString(item, "group", resource.getGroup());
-                putString(item, "materialLabel", resource.getMaterialLabel());
-                putNumber(item, "maxUnits", resource.getMaxUnits());
-                Rate rate = resource.getStandardRate();
-                if (rate != null && Double.isFinite(rate.getAmount())) {
-                    item.put("standardRate", rate.getAmount());
-                    item.put("rateUnit", rate.getUnits().name());
-                }
-                putDurationHours(item, "workHours", resource.getWork(), project.getProjectProperties());
-                putNumber(item, "cost", resource.getCost());
-                resources.add(item);
-            }
-        }
-        result.put("resources", resources);
-        result.put("assignments", assignmentsJson(project));
         var properties = project.getProjectProperties();
-        putNumber(result, "minutesPerDay", properties.getMinutesPerDay());
-        putNumber(result, "minutesPerWeek", properties.getMinutesPerWeek());
-        putString(result, "currencySymbol", properties.getCurrencySymbol());
-        var references = new ArrayList<Map<String, Object>>();
-        for (Task task : project.getTasks()) {
-            Integer uid = task.getUniqueID();
-            if (uid != null && uid > 0 && !task.getNull()) {
-                references.add(Map.of("uid", uid, "id", task.getID() == null ? uid : task.getID(),
-                        "name", Objects.toString(task.getName(), ""), "summary", task.getSummary() || task.hasChildTasks(),
-                        "parentUid", parentUid(task)));
+        try (JsonGenerator gen = JSON.createGenerator(output, JsonEncoding.UTF8)) {
+            gen.writeStartObject();
+            gen.writeNumberField("schemaVersion", 1);
+            gen.writeStringField("format", "MPP");
+            gen.writeStringField("parser", "MPXJ 16.11.0");
+            Integer mppFileType = properties.getMppFileType();
+            if (mppFileType != null) gen.writeNumberField("mppFileType", mppFileType);
+            else gen.writeNullField("mppFileType");
+
+            gen.writeArrayFieldStart("resources");
+            for (Resource resource : project.getResources()) {
+                Integer uid = resource.getUniqueID();
+                if (uid != null && uid > 0 && !resource.getNull()) {
+                    gen.writeStartObject();
+                    gen.writeNumberField("uid", uid);
+                    gen.writeNumberField("id", resource.getID() == null ? uid : resource.getID());
+                    gen.writeStringField("name", Objects.toString(resource.getName(), ""));
+                    if (resource.getType() != null) gen.writeStringField("type", resource.getType().name().toLowerCase(Locale.ROOT));
+                    writeOptionalString(gen, "group", resource.getGroup());
+                    writeOptionalString(gen, "materialLabel", resource.getMaterialLabel());
+                    writeOptionalNumber(gen, "maxUnits", resource.getMaxUnits());
+                    Rate rate = resource.getStandardRate();
+                    if (rate != null && Double.isFinite(rate.getAmount())) {
+                        gen.writeNumberField("standardRate", rate.getAmount());
+                        gen.writeStringField("rateUnit", rate.getUnits().name());
+                    }
+                    writeOptionalDurationHours(gen, "workHours", resource.getWork(), properties);
+                    writeOptionalNumber(gen, "cost", resource.getCost());
+                    gen.writeEndObject();
+                }
             }
+            gen.writeEndArray();
+
+            writeAssignmentsJson(gen, project);
+            writeOptionalNumber(gen, "minutesPerDay", properties.getMinutesPerDay());
+            writeOptionalNumber(gen, "minutesPerWeek", properties.getMinutesPerWeek());
+            writeOptionalString(gen, "currencySymbol", properties.getCurrencySymbol());
+
+            gen.writeArrayFieldStart("taskReferences");
+            for (Task task : project.getTasks()) {
+                Integer uid = task.getUniqueID();
+                if (uid != null && uid > 0 && !task.getNull()) {
+                    gen.writeStartObject();
+                    gen.writeNumberField("uid", uid);
+                    gen.writeNumberField("id", task.getID() == null ? uid : task.getID());
+                    gen.writeStringField("name", Objects.toString(task.getName(), ""));
+                    gen.writeBooleanField("summary", task.getSummary() || task.hasChildTasks());
+                    gen.writeNumberField("parentUid", parentUid(task));
+                    gen.writeEndObject();
+                }
+            }
+            gen.writeEndArray();
+
+            gen.writeArrayFieldStart("tasks");
+            // counts[0] = written tasks, counts[1] = skipped tasks.
+            int[] counts = new int[2];
+            // Use tree order instead of raw file storage order, retaining outline hierarchy.
+            for (Task task : project.getChildTasks()) {
+                writeTask(gen, task, project, styles, counts);
+            }
+            gen.writeEndArray();
+
+            gen.writeNumberField("skippedTasks", counts[1]);
+            if (counts[0] == 0) gen.writeBooleanField("noDisplayableTasks", true);
+            gen.writeEndObject();
         }
-        result.put("taskReferences", references);
-        result.put("tasks", tasks);
-        result.put("skippedTasks", skipped);
-        if (tasks.isEmpty()) result.put("noDisplayableTasks", true);
-        return result;
     }
 
-    private static void putString(Map<String, Object> target, String key, String value) {
-        if (value != null && !value.isBlank()) target.put(key, value);
+    private static void writeOptionalString(JsonGenerator gen, String key, String value) throws IOException {
+        if (value != null && !value.isBlank()) gen.writeStringField(key, value);
     }
 
-    private static void putNumber(Map<String, Object> target, String key, Number value) {
-        if (value != null && Double.isFinite(value.doubleValue())) target.put(key, value.doubleValue());
+    private static void writeOptionalNumber(JsonGenerator gen, String key, Number value) throws IOException {
+        if (value != null && Double.isFinite(value.doubleValue())) gen.writeNumberField(key, value.doubleValue());
     }
 
-    private static void putDurationHours(Map<String, Object> target, String key, Duration value,
-            org.mpxj.TimeUnitDefaultsContainer defaults) {
+    private static void writeOptionalDurationHours(JsonGenerator gen, String key, Duration value,
+            org.mpxj.TimeUnitDefaultsContainer defaults) throws IOException {
         if (value == null) return;
         double hours = value.convertUnits(TimeUnit.HOURS, defaults).getDuration();
-        if (Double.isFinite(hours)) target.put(key, hours);
+        if (Double.isFinite(hours)) gen.writeNumberField(key, hours);
     }
 
-    private static List<Map<String, Object>> assignmentsJson(ProjectFile project) {
-        List<Map<String, Object>> result = new ArrayList<>();
+    private static void writeAssignmentsJson(JsonGenerator gen, ProjectFile project) throws IOException {
+        gen.writeArrayFieldStart("assignments");
+        Map<ProjectCalendar, Map<LocalDate, Double>> fullDayWorkCache = new IdentityHashMap<>();
+        var properties = project.getProjectProperties();
         for (ResourceAssignment assignment : project.getResourceAssignments()) {
             Integer resourceUid = assignment.getResourceUniqueID();
             Integer taskUid = assignment.getTaskUniqueID();
             Resource resource = assignment.getResource();
-            if (resourceUid == null || resourceUid <= 0 || taskUid == null || taskUid <= 0
-                    || resource == null || resource.getNull() || assignment.getTask() == null || assignment.getTask().getNull()) continue;
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("resourceUid", resourceUid);
-            item.put("taskUid", taskUid);
             Task task = assignment.getTask();
-            if (task != null && task.getID() != null) item.put("taskId", task.getID());
-            putDurationHours(item, "workHours", assignment.getWork(), project.getProjectProperties());
-            putNumber(item, "cost", assignment.getCost());
-            putNumber(item, "units", assignment.getUnits());
-            if (assignment.getStart() != null) item.put("start", assignment.getStart().toString());
-            if (assignment.getFinish() != null) item.put("finish", assignment.getFinish().toString());
-            List<Map<String, Object>> periods = timephasedPeriods(assignment, project);
-            if (!periods.isEmpty()) item.put("periods", periods);
-            result.add(item);
+            if (resourceUid == null || resourceUid <= 0 || taskUid == null || taskUid <= 0
+                    || resource == null || resource.getNull() || task == null || task.getNull()) continue;
+            gen.writeStartObject();
+            gen.writeNumberField("resourceUid", resourceUid);
+            gen.writeNumberField("taskUid", taskUid);
+            if (task.getID() != null) gen.writeNumberField("taskId", task.getID());
+            writeOptionalDurationHours(gen, "workHours", assignment.getWork(), properties);
+            writeOptionalNumber(gen, "cost", assignment.getCost());
+            writeOptionalNumber(gen, "units", assignment.getUnits());
+            if (assignment.getStart() != null) gen.writeStringField("start", assignment.getStart().toString());
+            if (assignment.getFinish() != null) gen.writeStringField("finish", assignment.getFinish().toString());
+            Map<LocalDate, Double> periods = computeTimephasedDaily(assignment, fullDayWorkCache);
+            if (!periods.isEmpty()) {
+                gen.writeArrayFieldStart("periods");
+                for (var entry : periods.entrySet()) {
+                    if (!Double.isFinite(entry.getValue())) continue;
+                    gen.writeStartObject();
+                    gen.writeStringField("start", entry.getKey().atStartOfDay().toString());
+                    gen.writeStringField("finish", entry.getKey().plusDays(1).atStartOfDay().toString());
+                    gen.writeNumberField("workHours", entry.getValue());
+                    gen.writeEndObject();
+                }
+                gen.writeEndArray();
+            }
+            gen.writeEndObject();
         }
-        return result;
+        gen.writeEndArray();
     }
 
     @SuppressWarnings("unchecked")
@@ -263,7 +374,9 @@ public final class MppParser {
         return value instanceof List<?> ? (List<TimephasedWork>) value : List.of();
     }
 
-    private static List<Map<String, Object>> timephasedPeriods(ResourceAssignment assignment, ProjectFile project) {
+    private static Map<LocalDate, Double> computeTimephasedDaily(
+            ResourceAssignment assignment,
+            Map<ProjectCalendar, Map<LocalDate, Double>> fullDayWorkCache) {
         // Cached raw fields retain file data; getter fallbacks can synthesize a contour from total work.
         List<TimephasedWork> raw = new ArrayList<>(cachedWork(assignment, AssignmentField.RAW_TIMEPHASED_PLANNED_WORK));
         if (raw.isEmpty()) {
@@ -273,22 +386,25 @@ public final class MppParser {
             raw.addAll(cachedWork(assignment, AssignmentField.RAW_TIMEPHASED_REMAINING_OVERTIME_WORK));
         }
         ProjectCalendar calendar = assignment.getEffectiveCalendar();
-        if (raw.isEmpty() || calendar == null || raw.size() > 100_000) return List.of();
+        if (raw.isEmpty() || calendar == null || raw.size() > 100_000) return Map.of();
+        Map<LocalDate, Double> calendarDayCache = fullDayWorkCache.computeIfAbsent(calendar, ignored -> new HashMap<>());
         Map<LocalDate, Double> daily = new TreeMap<>();
         long visitedDays = 0;
         for (TimephasedWork value : raw) {
             LocalDateTime start = value.getStart(), finish = value.getFinish();
             if (start == null || finish == null || finish.isBefore(start)) continue;
+            LocalDate startDate = start.toLocalDate();
             if (start.equals(finish)) {
                 if (value.getTotalAmount() != null) {
                     double hours = value.getTotalAmount().convertUnits(TimeUnit.HOURS, calendar).getDuration();
-                    if (Double.isFinite(hours) && hours >= 0) daily.merge(start.toLocalDate(), hours, Double::sum);
+                    if (Double.isFinite(hours) && hours >= 0) daily.merge(startDate, hours, Double::sum);
                 }
                 continue;
             }
-            long days = ChronoUnit.DAYS.between(start.toLocalDate(), finish.toLocalDate()) + 1;
+            LocalDate finishDate = finish.toLocalDate();
+            long days = ChronoUnit.DAYS.between(startDate, finishDate) + 1;
             visitedDays += days;
-            if (visitedDays > 100_000) return List.of();
+            if (visitedDays > 100_000) return Map.of();
             double calendarHours = calendar.getWork(start, finish, TimeUnit.HOURS).getDuration();
             boolean nonWorking = calendarHours == 0;
             double spanHours = nonWorking ? java.time.Duration.between(start, finish).toSeconds() / 3600.0 : calendarHours;
@@ -298,22 +414,29 @@ public final class MppParser {
                 rate = value.getTotalAmount().convertUnits(TimeUnit.HOURS, calendar).getDuration() / spanHours;
             }
             if (rate == null || !Double.isFinite(rate) || rate < 0) continue;
-            for (LocalDate day = start.toLocalDate(); !day.atStartOfDay().isAfter(finish); day = day.plusDays(1)) {
-                LocalDateTime from = day.atStartOfDay().isAfter(start) ? day.atStartOfDay() : start;
-                LocalDateTime to = day.plusDays(1).atStartOfDay().isBefore(finish) ? day.plusDays(1).atStartOfDay() : finish;
+            if (days == 1) {
+                if (spanHours > 0) daily.merge(startDate, rate * spanHours, Double::sum);
+                continue;
+            }
+            for (LocalDate day = startDate; !day.isAfter(finishDate); day = day.plusDays(1)) {
+                LocalDateTime dayStart = day.atStartOfDay();
+                LocalDateTime nextDayStart = day.plusDays(1).atStartOfDay();
+                LocalDateTime from = dayStart.isAfter(start) ? dayStart : start;
+                LocalDateTime to = nextDayStart.isBefore(finish) ? nextDayStart : finish;
                 if (!to.isAfter(from)) continue;
-                double hours = nonWorking ? java.time.Duration.between(from, to).toSeconds() / 3600.0
-                        : calendar.getWork(from, to, TimeUnit.HOURS).getDuration();
+                double hours;
+                if (nonWorking) {
+                    hours = java.time.Duration.between(from, to).toSeconds() / 3600.0;
+                } else if (from.equals(dayStart) && to.equals(nextDayStart)) {
+                    hours = calendarDayCache.computeIfAbsent(day,
+                            ignored -> calendar.getWork(dayStart, nextDayStart, TimeUnit.HOURS).getDuration());
+                } else {
+                    hours = calendar.getWork(from, to, TimeUnit.HOURS).getDuration();
+                }
                 if (hours > 0) daily.merge(day, rate * hours, Double::sum);
             }
         }
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (var entry : daily.entrySet()) {
-            if (!Double.isFinite(entry.getValue())) continue;
-            result.add(Map.of("start", entry.getKey().atStartOfDay().toString(),
-                    "finish", entry.getKey().plusDays(1).atStartOfDay().toString(), "workHours", entry.getValue()));
-        }
-        return result;
+        return daily;
     }
 
     private static int parentUid(Task task) {
@@ -321,73 +444,86 @@ public final class MppParser {
         return parent == null ? 0 : parent;
     }
 
-    private static int appendTask(Task task, ProjectFile project, Map<Integer, TaskStyle> styles,
-                                  List<Map<String, Object>> tasks) throws IOException {
-        int skipped = 0;
+    private static void writeTask(JsonGenerator gen, Task task, ProjectFile project,
+                                  Map<Integer, TaskStyle> styles, int[] counts) throws IOException {
         if (task.getOutlineLevel() != null && task.getOutlineLevel() > 128) throw new IOException("Outline depth limit");
         boolean projectSummary = Objects.equals(task.getUniqueID(), 0);
         if (!projectSummary && task.getName() != null && !task.getName().isBlank()) {
             LocalDateTime start = task.getStart();
             LocalDateTime finish = task.getFinish();
             if (start == null || finish == null || finish.isBefore(start)) {
-                skipped++;
+                counts[1]++;
             } else {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("id", task.getID() == null ? task.getUniqueID() : task.getID());
-                item.put("uid", task.getUniqueID());
-                item.put("parentUid", parentUid(task));
-                item.put("name", task.getName());
-                item.put("start", start.toString());
-                item.put("finish", finish.toString());
-                item.put("level", task.getOutlineLevel() == null ? 1 : Math.max(1, task.getOutlineLevel()));
-                item.put("summary", task.getSummary());
-                item.put("milestone", task.getMilestone());
-                item.put("critical", task.getCritical());
-                item.put("progress", task.getPercentageComplete() == null ? 0 : task.getPercentageComplete().intValue());
-                item.put("notes", task.getNotes() == null ? "" : task.getNotes());
-                item.put("resourceUids", task.getResourceAssignments().stream()
-                    .map(ResourceAssignment::getResourceUniqueID).filter(uid -> uid != null && uid > 0).distinct().toList());
-                item.put("resource", task.getResourceAssignments().stream()
-                    .map(ResourceAssignment::getResource).filter(Objects::nonNull)
-                    .map(resource -> resource.getName()).filter(Objects::nonNull).distinct().collect(Collectors.joining("、")));
+                counts[0]++;
+                if (counts[0] > MAX_TASKS) throw new IOException("Task limit");
+                var properties = project.getProjectProperties();
+                gen.writeStartObject();
+                Integer id = task.getID() == null ? task.getUniqueID() : task.getID();
+                if (id != null) gen.writeNumberField("id", id);
+                else gen.writeNullField("id");
+                Integer uid = task.getUniqueID();
+                if (uid != null) gen.writeNumberField("uid", uid);
+                else gen.writeNullField("uid");
+                gen.writeNumberField("parentUid", parentUid(task));
+                gen.writeStringField("name", task.getName());
+                gen.writeStringField("start", start.toString());
+                gen.writeStringField("finish", finish.toString());
+                gen.writeNumberField("level", task.getOutlineLevel() == null ? 1 : Math.max(1, task.getOutlineLevel()));
+                gen.writeBooleanField("summary", task.getSummary());
+                gen.writeBooleanField("milestone", task.getMilestone());
+                gen.writeBooleanField("critical", task.getCritical());
+                gen.writeNumberField("progress", task.getPercentageComplete() == null ? 0 : task.getPercentageComplete().intValue());
+                gen.writeStringField("notes", task.getNotes() == null ? "" : task.getNotes());
+
+                Set<Integer> resourceUids = new LinkedHashSet<>();
+                Set<String> resourceNames = new LinkedHashSet<>();
+                for (ResourceAssignment assignment : task.getResourceAssignments()) {
+                    Integer rUid = assignment.getResourceUniqueID();
+                    if (rUid != null && rUid > 0) resourceUids.add(rUid);
+                    Resource resource = assignment.getResource();
+                    if (resource != null && resource.getName() != null) resourceNames.add(resource.getName());
+                }
+                gen.writeArrayFieldStart("resourceUids");
+                for (Integer rUid : resourceUids) gen.writeNumber(rUid);
+                gen.writeEndArray();
+                gen.writeStringField("resource", String.join("、", resourceNames));
+
                 Duration duration = task.getDuration();
                 if (duration != null) {
-                    double days = duration.convertUnits(TimeUnit.DAYS, project.getProjectProperties()).getDuration();
-                    if (Double.isFinite(days)) item.put("durationDays", days);
+                    double days = duration.convertUnits(TimeUnit.DAYS, properties).getDuration();
+                    if (Double.isFinite(days)) gen.writeNumberField("durationDays", days);
                 }
-                List<Map<String, Object>> dependencies = new ArrayList<>();
+                gen.writeArrayFieldStart("dependencies");
                 for (Relation relation : task.getPredecessors()) {
                     Task previous = relation.getPredecessorTask();
                     if (previous == null || previous.getUniqueID() == null) continue;
-                    Map<String, Object> link = new LinkedHashMap<>();
-                    link.put("id", previous.getID() == null ? previous.getUniqueID() : previous.getID());
-                    if (previous.getUniqueID() > 0) link.put("uid", previous.getUniqueID());
-                    link.put("type", relation.getType().name());
+                    gen.writeStartObject();
+                    gen.writeNumberField("id", previous.getID() == null ? previous.getUniqueID() : previous.getID());
+                    if (previous.getUniqueID() > 0) gen.writeNumberField("uid", previous.getUniqueID());
+                    gen.writeStringField("type", relation.getType().name());
                     Duration lag = relation.getLag();
-                    double days = lag == null ? 0 : lag.convertUnits(TimeUnit.DAYS, project.getProjectProperties()).getDuration();
-                    if (Double.isFinite(days)) link.put("lagDays", days);
+                    double days = lag == null ? 0 : lag.convertUnits(TimeUnit.DAYS, properties).getDuration();
+                    if (Double.isFinite(days)) gen.writeNumberField("lagDays", days);
                     if (lag != null && Double.isFinite(lag.getDuration())) {
-                        link.put("lagValue", lag.getDuration());
-                        link.put("lagUnit", lag.getUnits().name());
+                        gen.writeNumberField("lagValue", lag.getDuration());
+                        gen.writeStringField("lagUnit", lag.getUnits().name());
                     }
-                    dependencies.add(link);
+                    gen.writeEndObject();
                 }
-                item.put("dependencies", dependencies);
+                gen.writeEndArray();
                 if (task.getBaselineStart() != null && task.getBaselineFinish() != null) {
-                    item.put("baselineStart", task.getBaselineStart().toString());
-                    item.put("baselineFinish", task.getBaselineFinish().toString());
+                    gen.writeStringField("baselineStart", task.getBaselineStart().toString());
+                    gen.writeStringField("baselineFinish", task.getBaselineFinish().toString());
                 }
-                TaskStyle style = task.getUniqueID() == null ? null : styles.get(task.getUniqueID());
+                TaskStyle style = uid == null ? null : styles.get(uid);
                 if (style != null) {
-                    if (style.fontColor() != null) item.put("fontColor", style.fontColor());
-                    if (style.backgroundColor() != null) item.put("backgroundColor", style.backgroundColor());
+                    if (style.fontColor() != null) gen.writeStringField("fontColor", style.fontColor());
+                    if (style.backgroundColor() != null) gen.writeStringField("backgroundColor", style.backgroundColor());
                 }
-                tasks.add(item);
+                gen.writeEndObject();
             }
         }
-        if (tasks.size() > MAX_TASKS) throw new IOException("Task limit");
         // MPXJ child tasks are only the tree embedded in this file; no subproject expansion.
-        for (Task child : task.getChildTasks()) skipped += appendTask(child, project, styles, tasks);
-        return skipped;
+        for (Task child : task.getChildTasks()) writeTask(gen, child, project, styles, counts);
     }
 }

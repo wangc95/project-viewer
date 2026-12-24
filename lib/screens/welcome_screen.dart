@@ -17,6 +17,7 @@ class WelcomeScreen extends StatefulWidget {
     required this.onPick,
     required this.onDrop,
     this.onDropWithPath,
+    this.onDropPath,
     this.recentDocuments = const [],
     this.onOpenRecent,
     this.onSettings,
@@ -33,6 +34,7 @@ class WelcomeScreen extends StatefulWidget {
   final VoidCallback onOpenDemo, onPick;
   final Future<void> Function(Uint8List, String) onDrop;
   final Future<void> Function(Uint8List, String, String?)? onDropWithPath;
+  final Future<void> Function(String, String)? onDropPath;
   final List<RecentDocument> recentDocuments;
   final Future<void> Function(RecentDocument)? onOpenRecent;
   final bool busy, settingsOpen;
@@ -307,6 +309,15 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       if (!mounted || !_canDropProject) return;
       if (size > 200 * 1024 * 1024) {
         showInformation(context, '文件过大', '请选择小于 200 MB 的项目文件。');
+        return;
+      }
+      final onDropPath = widget.onDropPath;
+      final ext = file.name.split('.').last.toLowerCase();
+      if (onDropPath != null &&
+          ProjectImporter.supportsMpp &&
+          file.path.isNotEmpty &&
+          (ext == 'mpp' || ext == 'mpt')) {
+        await onDropPath(file.path, file.name);
         return;
       }
       final bytes = await file.readAsBytes();

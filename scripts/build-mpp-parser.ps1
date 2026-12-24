@@ -32,6 +32,8 @@ $Runtime = Join-Path $Output 'runtime'
 & $Jlink --add-modules java.base,java.desktop,java.logging,java.xml,java.sql,java.naming,jdk.unsupported,jdk.charsets `
   --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output $Runtime
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the bundled Java runtime.' }
+# Generate base CDS archive so AppCDS can layer on top of it.
+& (Join-Path $Runtime 'bin\java.exe') -Xshare:dump *> $null
 
 $Python = Get-Command python -ErrorAction SilentlyContinue
 if (-not $Python) { throw 'Python 3 is required to prepare bundled parser notices and source archives.' }
@@ -40,13 +42,29 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not prepare parser license notices and s
 
 $Fixture = Join-Path $Root 'test\fixtures\mpp\baseline.mpp'
 $SmokeOutput = Join-Path $Root 'build\mpp-parser-smoke.json'
-$Classpath = (Join-Path $Output 'projectviewer-mpp-parser.jar') + ';' + (Join-Path $Lib '*')
-# Pass the JVM flags as an array: an unquoted -Djava.awt.headless=true token is
-# split at the first dot by PowerShell's argument parser into two arguments.
-$JavaArgs = @('-Xmx512m', '-Djava.awt.headless=true', '-cp', $Classpath,
-  'com.projectviewer.parser.MppParser', $Fixture, $SmokeOutput)
-& (Join-Path $Runtime 'bin\java.exe') @JavaArgs
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SmokeOutput)) {
-  throw 'Bundled Windows Java runtime failed the MPP parser smoke test.'
+$SortedJars = Get-ChildItem $Lib -File -Filter '*.jar' |
+  Sort-Object -Property { $_.Name } |
+  ForEach-Object { "lib\$($_.Name)" }
+$Classpath = (@('projectviewer-mpp-parser.jar') + $SortedJars) -join ';'
+$JsaPath = Join-Path $Output 'mpp-parser.jsa'
+if (Test-Path $JsaPath) { Remove-Item $JsaPath -Force }
+Push-Location $Output
+try {
+  # Pass the JVM flags as an array: an unquoted -Djava.awt.headless=true token is
+  # split at the first dot by PowerShell's argument parser into two arguments.
+  $JavaArgs = @('-Xmx512m', '-Djava.awt.headless=true', '-XX:ArchiveClassesAtExit=mpp-parser.jsa',
+    '-cp', $Classpath, 'com.projectviewer.parser.MppParser', $Fixture, $SmokeOutput)
+  & (Join-Path $Runtime 'bin\java.exe') @JavaArgs
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SmokeOutput)) {
+    if (Test-Path $JsaPath) { Remove-Item $JsaPath -Force }
+    $FallbackArgs = @('-Xmx512m', '-Djava.awt.headless=true', '-cp', $Classpath,
+      'com.projectviewer.parser.MppParser', $Fixture, $SmokeOutput)
+    & (Join-Path $Runtime 'bin\java.exe') @FallbackArgs
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $SmokeOutput)) {
+      throw 'Bundled Windows Java runtime failed the MPP parser smoke test.'
+    }
+  }
+} finally {
+  Pop-Location
 }
 Write-Host "Windows MPP parser prepared at $Output"

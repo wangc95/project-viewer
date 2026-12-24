@@ -98,4 +98,69 @@ class MppParserTest {
     @Test void rejectsNonMppContent() {
         assertThrows(Exception.class, () -> MppParser.parse(Path.of("../../assets/examples/sample-project.xml")));
     }
+
+    @Test void workerParsesMultipleFilesAndHandlesErrors() throws Exception {
+        Path tempDir = java.nio.file.Files.createTempDirectory("mpp-worker-test-");
+        try {
+            Path out1 = tempDir.resolve("out1.json");
+            Path out2 = tempDir.resolve("out2.json");
+            Path badOut = tempDir.resolve("bad.json");
+            String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            Process process = new ProcessBuilder(
+                    javaBin, "-Xmx256m", "-Djava.awt.headless=true",
+                    "-cp", System.getProperty("java.class.path"),
+                    MppParser.class.getName(), "--worker")
+                    .start();
+            try (var writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                    process.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                 var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                assertTrue(mapper.readTree(reader.readLine()).path("ready").asBoolean());
+
+                writer.write("{\"op\":\"ping\"}\n");
+                writer.flush();
+                assertTrue(mapper.readTree(reader.readLine()).path("ok").asBoolean());
+
+                writer.write(mapper.writeValueAsString(Map.of(
+                        "op", "parse",
+                        "input", FIXTURES.resolve("baseline.mpp").toAbsolutePath().toString(),
+                        "output", out1.toString())) + "\n");
+                writer.flush();
+                assertTrue(mapper.readTree(reader.readLine()).path("ok").asBoolean());
+                assertEquals(14, mapper.readTree(out1.toFile()).path("tasks").size());
+
+                writer.write(mapper.writeValueAsString(Map.of(
+                        "op", "parse",
+                        "input", FIXTURES.resolve("password.mpp").toAbsolutePath().toString(),
+                        "output", badOut.toString())) + "\n");
+                writer.flush();
+                var err = mapper.readTree(reader.readLine());
+                assertFalse(err.path("ok").asBoolean());
+                assertEquals("MPP_PARSE_FAILED", err.path("code").asText());
+                assertFalse(java.nio.file.Files.exists(badOut));
+
+                writer.write(mapper.writeValueAsString(Map.of(
+                        "op", "parse",
+                        "input", FIXTURES.resolve("project2019.mpp").toAbsolutePath().toString(),
+                        "output", out2.toString())) + "\n");
+                writer.flush();
+                assertTrue(mapper.readTree(reader.readLine()).path("ok").asBoolean());
+                assertEquals(30, mapper.readTree(out2.toFile()).path("tasks").size());
+
+                writer.write("{\"op\":\"quit\"}\n");
+                writer.flush();
+                assertTrue(mapper.readTree(reader.readLine()).path("ok").asBoolean());
+                assertEquals(0, process.waitFor());
+            } finally {
+                process.destroyForcibly();
+            }
+        } finally {
+            try (var walk = java.nio.file.Files.walk(tempDir)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try { java.nio.file.Files.deleteIfExists(path); } catch (Exception ignored) { }
+                });
+            }
+        }
+    }
 }

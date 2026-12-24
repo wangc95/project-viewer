@@ -99,9 +99,9 @@ public final class MppReadbackGuard {
                 throw new Mismatch(Group.READ, "staged MPP read", error);
             }
             verifyResourceMutation(before, after, resourceChange, uid);
-            Map<String, Object> result = MppParser.projectJson(after);
-            try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                JSON.writeValue(stream, result);
+            try (var stream = new java.io.BufferedOutputStream(
+                    Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024)) {
+                MppParser.writeProjectJson(after, stream);
             }
             return;
         }
@@ -115,10 +115,10 @@ public final class MppReadbackGuard {
             throw new Mismatch(Group.READ, "staged MPP read", error);
         }
         verify(before, after, change, uid);
-        Map<String, Object> result = MppParser.projectJson(after);
         // A fresh output path also prevents accidentally overwriting either input via an alias.
-        try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            JSON.writeValue(stream, result);
+        try (var stream = new java.io.BufferedOutputStream(
+                Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024)) {
+            MppParser.writeProjectJson(after, stream);
         }
     }
 

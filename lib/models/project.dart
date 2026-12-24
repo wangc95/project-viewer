@@ -194,8 +194,10 @@ class Project {
       ? 0
       : (leaves.fold<int>(0, (n, t) => n + t.progress) / leaves.length).round();
 
-  factory Project.fromMppJson(String source, String fileName) {
-    final data = jsonDecode(source);
+  factory Project.fromMppJson(String source, String fileName) =>
+      Project.fromMppJsonMap(jsonDecode(source), fileName);
+
+  factory Project.fromMppJsonMap(Object? data, String fileName) {
     if (data is! Map<String, dynamic> ||
         data['schemaVersion'] != 1 ||
         data['tasks'] is! List) {
