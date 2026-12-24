@@ -31,7 +31,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import org.mpxj.Duration;
-import org.mpxj.FieldType;
 import org.mpxj.ProjectCalendar;
 import org.mpxj.ProjectFile;
 import org.mpxj.Rate;
@@ -39,16 +38,10 @@ import org.mpxj.Relation;
 import org.mpxj.Resource;
 import org.mpxj.ResourceAssignment;
 import org.mpxj.Task;
-import org.mpxj.TaskField;
 import org.mpxj.TimeUnit;
-import org.mpxj.View;
-import org.mpxj.ViewState;
 import org.mpxj.AssignmentField;
 import org.mpxj.TimephasedWork;
-import org.mpxj.mpp.BackgroundPattern;
-import org.mpxj.mpp.GanttChartView;
 import org.mpxj.mpp.MPPReader;
-import org.mpxj.mpp.TableFontStyle;
 
 /** Isolated, read-only MPP reader. Does not use UniversalProjectReader or load subprojects. */
 public final class MppParser {
@@ -137,13 +130,13 @@ public final class MppParser {
     }
 
     public static Map<String, Object> parse(Path input) throws Exception {
-        return projectJson(readProject(input));
+        return projectJson(input, readProject(input));
     }
 
     static void parseToFile(Path input, Path output) throws Exception {
         ProjectFile project = readProject(input);
         try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(output), 64 * 1024)) {
-            writeProjectJson(project, out);
+            writeProjectJson(input, project, out);
         }
     }
 
@@ -168,70 +161,11 @@ public final class MppParser {
     record TaskStyle(String fontColor, String backgroundColor) { }
 
     static Map<Integer, TaskStyle> extractTaskStyles(ProjectFile project) {
-        GanttChartView view = primaryGanttView(project);
-        if (view == null) return Map.of();
-        TableFontStyle[] styles = view.getTableFontStyles();
-        if (styles == null || styles.length == 0) return Map.of();
-        Map<Integer, String> rowFonts = new HashMap<>(), rowBgs = new HashMap<>();
-        Map<Integer, String> nameFonts = new HashMap<>(), nameBgs = new HashMap<>();
-        for (TableFontStyle style : styles) {
-            if (style == null) continue;
-            int rowUid = style.getRowUniqueID();
-            if (rowUid <= 0) continue;
-            FieldType field = style.getFieldType();
-            boolean wholeRow = field == null;
-            boolean nameCell = field == TaskField.NAME;
-            if (!wholeRow && !nameCell) continue;
-            Map<Integer, String> fonts = wholeRow ? rowFonts : nameFonts;
-            Map<Integer, String> bgs = wholeRow ? rowBgs : nameBgs;
-            if (style.getColorChanged()) {
-                Color color = style.getColor();
-                if (color != null) fonts.put(rowUid, hexColor(color));
-                else fonts.remove(rowUid);
-            }
-            if (style.getBackgroundPatternChanged() && style.getBackgroundPattern() == BackgroundPattern.TRANSPARENT) {
-                bgs.remove(rowUid);
-            } else if (style.getBackgroundColorChanged()) {
-                Color bg = style.getBackgroundColor();
-                if (bg != null && style.getBackgroundPattern() != BackgroundPattern.TRANSPARENT) {
-                    bgs.put(rowUid, hexColor(bg));
-                } else {
-                    bgs.remove(rowUid);
-                }
-            }
-        }
-        Set<Integer> uids = new HashSet<>();
-        uids.addAll(rowFonts.keySet());
-        uids.addAll(rowBgs.keySet());
-        uids.addAll(nameFonts.keySet());
-        uids.addAll(nameBgs.keySet());
-        if (uids.isEmpty()) return Map.of();
-        Map<Integer, TaskStyle> result = new HashMap<>();
-        for (Integer uid : uids) {
-            String font = rowFonts.containsKey(uid) ? rowFonts.get(uid) : nameFonts.get(uid);
-            String bg = rowBgs.containsKey(uid) ? rowBgs.get(uid) : nameBgs.get(uid);
-            if (font != null || bg != null) result.put(uid, new TaskStyle(font, bg));
-        }
-        return result;
+        return extractTaskStyles(null, project);
     }
 
-    private static GanttChartView primaryGanttView(ProjectFile project) {
-        if (project.getViews() == null) return null;
-        ViewState state = project.getViews().getViewState();
-        String activeName = state == null ? null : state.getViewName();
-        GanttChartView byDefault = null;
-        GanttChartView first = null;
-        for (View view : project.getViews()) {
-            if (!(view instanceof GanttChartView gantt)) continue;
-            if (first == null) first = gantt;
-            if (activeName != null && activeName.equals(gantt.getName())) return gantt;
-            if (byDefault == null && (Objects.equals(gantt.getID(), 1)
-                    || "Gantt Chart".equalsIgnoreCase(gantt.getName())
-                    || "甘特图".equals(gantt.getName()))) {
-                byDefault = gantt;
-            }
-        }
-        return byDefault != null ? byDefault : first;
+    static Map<Integer, TaskStyle> extractTaskStyles(Path input, ProjectFile project) {
+        return MppViewStyleReader.extractTaskStyles(input, project);
     }
 
     static String hexColor(Color color) {
@@ -239,13 +173,21 @@ public final class MppParser {
     }
 
     static Map<String, Object> projectJson(ProjectFile project) throws IOException {
+        return projectJson(null, project);
+    }
+
+    static Map<String, Object> projectJson(Path input, ProjectFile project) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(16 * 1024);
-        writeProjectJson(project, buffer);
+        writeProjectJson(input, project, buffer);
         return JSON.readValue(buffer.toByteArray(), new TypeReference<>() { });
     }
 
     static void writeProjectJson(ProjectFile project, OutputStream output) throws IOException {
-        Map<Integer, TaskStyle> styles = extractTaskStyles(project);
+        writeProjectJson(null, project, output);
+    }
+
+    static void writeProjectJson(Path input, ProjectFile project, OutputStream output) throws IOException {
+        Map<Integer, TaskStyle> styles = extractTaskStyles(input, project);
         var properties = project.getProjectProperties();
         try (JsonGenerator gen = JSON.createGenerator(output, JsonEncoding.UTF8)) {
             gen.writeStartObject();

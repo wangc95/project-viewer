@@ -99,6 +99,79 @@ class MppParserTest {
         assertThrows(Exception.class, () -> MppParser.parse(Path.of("../../assets/examples/sample-project.xml")));
     }
 
+    @Test void parsesMpp14ColumnPropertiesAndProps9Entries() {
+        var project = new org.mpxj.ProjectFile();
+        // Record 1: whole-row (fieldId = -1) bg=#C5E0B3, fg=#DC2626
+        // Record 2: TaskName (fieldId = 0x0b40000e) bg=#FEE599 (fallback when no whole-row)
+        // Record 3: TaskName on row 10 with bg=#FFFFFF (should be shadowed by whole-row #C5E0B3)
+        // Record 4: whole-row on row 12 with bg=#FF0000 then cleared by Transparent pattern
+        byte[] records = new byte[44 * 5];
+        writeStyleRecord(records, 0, 10, -1, 0xDC, 0x26, 0x26, 0xC5, 0xE0, 0xB3, 1, 0x48);
+        writeStyleRecord(records, 44, 10, 0x0B40000E, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 1, 0x40);
+        writeStyleRecord(records, 88, 11, 0x0B40000E, -1, 0, 0, 0xFE, 0xE5, 0x99, 1, 0x40);
+        writeStyleRecord(records, 132, 12, -1, -1, 0, 0, 0xFF, 0x00, 0x00, 1, 0x40);
+        writeStyleRecord(records, 176, 12, -1, -1, 0, 0, 0xFF, 0x00, 0x00, 0, 0x80);
+
+        // Wrap in a Props9 container with an odd-length preceding entry to verify alignment.
+        byte[] props9 = buildProps9(Map.of(
+                100, new byte[]{1, 2, 3},
+                574619660, records));
+        byte[] extracted = MppViewStyleReader.findProps9Entry(props9, 574619660);
+        assertArrayEquals(records, extracted);
+
+        var styles = MppViewStyleReader.parseMpp14ColumnProperties(project, extracted);
+        assertEquals(new MppParser.TaskStyle("#DC2626", "#C5E0B3"), styles.get(10));
+        assertEquals(new MppParser.TaskStyle(null, "#FEE599"), styles.get(11));
+        assertNull(styles.get(12));
+    }
+
+    private static void writeStyleRecord(
+            byte[] buf, int off, int rowUid, int fieldId,
+            int fgR, int fgG, int fgB, int bgR, int bgG, int bgB, int pattern, int flags) {
+        putIntLE(buf, off, rowUid);
+        putIntLE(buf, off + 4, fieldId);
+        if (fgR >= 0) {
+            buf[off + 12] = (byte) fgR;
+            buf[off + 13] = (byte) fgG;
+            buf[off + 14] = (byte) fgB;
+            buf[off + 15] = 0;
+        } else {
+            buf[off + 15] = (byte) 0xFF;
+        }
+        buf[off + 24] = (byte) bgR;
+        buf[off + 25] = (byte) bgG;
+        buf[off + 26] = (byte) bgB;
+        buf[off + 27] = 0;
+        buf[off + 36] = (byte) (pattern & 0xFF);
+        buf[off + 37] = (byte) ((pattern >> 8) & 0xFF);
+        buf[off + 40] = (byte) (flags & 0xFF);
+        buf[off + 41] = (byte) ((flags >> 8) & 0xFF);
+    }
+
+    private static byte[] buildProps9(Map<Integer, byte[]> entries) {
+        var out = new java.io.ByteArrayOutputStream();
+        byte[] header = new byte[16];
+        header[12] = (byte) (entries.size() & 0xFF);
+        header[13] = (byte) ((entries.size() >> 8) & 0xFF);
+        out.writeBytes(header);
+        for (var entry : entries.entrySet()) {
+            byte[] meta = new byte[12];
+            putIntLE(meta, 0, entry.getValue().length);
+            putIntLE(meta, 4, entry.getKey());
+            out.writeBytes(meta);
+            out.writeBytes(entry.getValue());
+            if ((entry.getValue().length & 1) != 0) out.write(0);
+        }
+        return out.toByteArray();
+    }
+
+    private static void putIntLE(byte[] buf, int off, int value) {
+        buf[off] = (byte) (value & 0xFF);
+        buf[off + 1] = (byte) ((value >> 8) & 0xFF);
+        buf[off + 2] = (byte) ((value >> 16) & 0xFF);
+        buf[off + 3] = (byte) ((value >> 24) & 0xFF);
+    }
+
     @Test void workerParsesMultipleFilesAndHandlesErrors() throws Exception {
         Path tempDir = java.nio.file.Files.createTempDirectory("mpp-worker-test-");
         try {
