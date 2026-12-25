@@ -119,8 +119,6 @@ class _LocalMppEditSession extends MppEditSession {
           await source.resolveSymbolicLinks() != resolvedPath) {
         throw const MppWriteException('原文件已移动或替换，请重新打开项目。');
       }
-      await _run(runtime, 'MppFileCommit', ['probe', source.path]);
-      final writer = await _validateConfiguration(_configuration);
       // Same volume as the original. The native helper restricts temporary
       // access before any project data is copied into the directory.
       final workspace = _responsePath(
@@ -137,28 +135,21 @@ class _LocalMppEditSession extends MppEditSession {
       final staged = File(p.join(work.path, 'staged.mpp'));
       final request = File(p.join(work.path, 'change.json'));
       final response = File(p.join(work.path, 'project.json'));
-      await _snapshot(source, snapshot);
-      if (await _fingerprint(snapshot) != _sha256) {
+      if (await _snapshotAndFingerprint(source, snapshot) != _sha256) {
         throw const MppWriteException('原文件已在外部修改，未覆盖。请重新打开项目后再编辑。');
       }
       await request.writeAsString(jsonEncode(change), flush: true);
       final written = await _run(runtime, 'MppTaskWriter', [
-        'prepare',
+        'prepare-verify',
         snapshot.path,
         request.path,
         staged.path,
-        writer.licensePath,
-      ], extraJar: writer.jarPath);
+        _configuration.licensePath,
+        response.path,
+      ], extraJar: _configuration.jarPath);
       final uid = _response(written)['uid'];
       if (uid is! int || uid <= 0) throw const FormatException();
       final stagedDigest = await _fingerprint(staged);
-      await _run(runtime, 'MppReadbackGuard', [
-        snapshot.path,
-        staged.path,
-        request.path,
-        '$uid',
-        response.path,
-      ]);
       if (await response.length() > maxMppJsonBytes) {
         throw const MppWriteException('校验结果过大，未覆盖原文件。');
       }
@@ -244,8 +235,10 @@ String _responsePath(String output, String field) {
 Project _decode((String, String) input) =>
     Project.fromMppJson(input.$1, input.$2);
 
-Future<void> _snapshot(File source, File snapshot) async {
+Future<String> _snapshotAndFingerprint(File source, File snapshot) async {
   final input = await source.open();
+  final digestSink = _DigestCollector();
+  final hashSink = sha256.startChunkedConversion(digestSink);
   try {
     final output = await snapshot.open(mode: FileMode.writeOnly);
     try {
@@ -257,7 +250,11 @@ Future<void> _snapshot(File source, File snapshot) async {
         if (total > maxMppBytes) {
           throw const MppWriteException('项目文件超过 200 MB，无法保存。');
         }
+        hashSink.add(bytes);
         await output.writeFrom(bytes);
+      }
+      if (total == 0) {
+        throw const MppWriteException('项目文件为空，无法保存。');
       }
       await output.flush();
     } finally {
@@ -265,7 +262,19 @@ Future<void> _snapshot(File source, File snapshot) async {
     }
   } finally {
     await input.close();
+    hashSink.close();
   }
+  return digestSink.value.toString();
+}
+
+class _DigestCollector implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest digest) => value = digest;
+
+  @override
+  void close() {}
 }
 
 Future<String> _fingerprint(File file) async {
@@ -304,8 +313,7 @@ Future<String> _run(
     'MPP_WRITE_TASK' => '找不到目标任务或该任务不能编辑，请重新打开项目。',
     'MPP_WRITE_PARENT' => '无法将任务移到所选位置，请选择有效的汇总任务。未覆盖原文件。',
     'MPP_WRITE_RESOURCES' => '资源不存在或名称重复，请检查所选资源。未覆盖原文件。',
-    'MPP_WRITE_RESOURCE_HISTORY' =>
-      '不能删除含已有工时、成本、基线或分时记录的资源。未覆盖原文件。',
+    'MPP_WRITE_RESOURCE_HISTORY' => '不能删除含已有工时、成本、基线或分时记录的资源。未覆盖原文件。',
     'MPP_WRITE_PREDECESSORS' => '前置任务或延迟设置无效，无法保存。未覆盖原文件。',
     'MPP_WRITE_CYCLE' => '前置关系和汇总层级会形成循环，请调整前置任务或所属汇总任务。未覆盖原文件。',
     'MPP_WRITE_INVALID' => '任务字段不符合 MPP 的日期、进度或文本限制。',

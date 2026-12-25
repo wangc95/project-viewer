@@ -774,6 +774,56 @@ class MppReadbackGuardTest {
         project.removeTask(project.getTaskByUniqueID(12));
     }
 
+    @Test void rejectsLostColorsOnUneditedTasks() throws Exception {
+        ProjectFile before = MppParser.readProject(FIXTURES.resolve("project2019.mpp"));
+        ProjectFile after = MppParser.readProject(FIXTURES.resolve("project2019.mpp"));
+        Task target = after.getTasks().stream()
+                .filter(t -> t.getUniqueID() != null && t.getUniqueID() > 0 && !t.getSummary())
+                .findFirst().orElseThrow();
+        Task other = after.getTasks().stream()
+                .filter(t -> t.getUniqueID() != null && t.getUniqueID() > 0 && !t.getUniqueID().equals(target.getUniqueID()))
+                .findFirst().orElseThrow();
+        int targetUid = target.getUniqueID();
+        int otherUid = other.getUniqueID();
+        String rename = "{\"operation\":\"edit\",\"uid\":" + targetUid + ",\"name\":\"Renamed\"}";
+        target.setName("Renamed");
+
+        var fg = new java.awt.Color(0xDC, 0x26, 0x26);
+        var bg = new java.awt.Color(0xFE, 0xF3, 0xC7);
+        var style = new org.mpxj.mpp.TableFontStyle(
+                otherUid, null, null, false, false, false, false,
+                fg, bg, org.mpxj.mpp.BackgroundPattern.SOLID,
+                false, false, false, false, true, true, true, false);
+        setGanttTableFontStyles(before, new org.mpxj.mpp.TableFontStyle[]{style});
+        setGanttTableFontStyles(after, new org.mpxj.mpp.TableFontStyle[]{style});
+        verify(before, after, rename, targetUid);
+
+        var droppedBg = new org.mpxj.mpp.TableFontStyle(
+                otherUid, null, null, false, false, false, false,
+                fg, null, org.mpxj.mpp.BackgroundPattern.TRANSPARENT,
+                false, false, false, false, true, false, true, false);
+        setGanttTableFontStyles(after, new org.mpxj.mpp.TableFontStyle[]{droppedBg});
+        assertDiagnostic("TASK", before, after, rename, targetUid);
+
+        setGanttTableFontStyles(after, new org.mpxj.mpp.TableFontStyle[0]);
+        assertDiagnostic("TASK", before, after, rename, targetUid);
+    }
+
+    private static void setGanttTableFontStyles(ProjectFile project, org.mpxj.mpp.TableFontStyle[] styles)
+            throws ReflectiveOperationException {
+        org.mpxj.mpp.GanttChartView gantt = null;
+        for (org.mpxj.View view : project.getViews()) {
+            if (view instanceof org.mpxj.mpp.GanttChartView candidate) {
+                gantt = candidate;
+                break;
+            }
+        }
+        assertNotNull(gantt, "expected GanttChartView in fixture");
+        var field = org.mpxj.mpp.GanttChartView.class.getDeclaredField("m_tableFontStyles");
+        field.setAccessible(true);
+        field.set(gantt, styles);
+    }
+
     private static void replaceHiddenLink(ProjectFile project, Duration lag) {
         project.getRelations().removeIf(relation -> relation.getSuccessorTask().getUniqueID() == 40);
         link(project, 11, 40, lag);

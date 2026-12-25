@@ -71,6 +71,9 @@ public final class MppTaskWriter {
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
             Integer uid = execute(args);
             if (uid != null) stdout.println("{\"uid\":" + uid + "}");
+        } catch (VerificationFailure failure) {
+            stderr.println(failure.code);
+            System.exit(3);
         } catch (Failure failure) {
             stderr.println(failure.code);
             System.exit(2);
@@ -92,28 +95,34 @@ public final class MppTaskWriter {
     private static Integer execute(String[] args) throws Exception {
         boolean probe = args.length == 3 && "probe".equals(args[0]);
         boolean prepare = args.length == 5 && "prepare".equals(args[0]);
-        if (!probe && !prepare) throw fail(Code.MPP_WRITE_INVALID);
+        boolean prepareAndVerify = args.length == 6 && "prepare-verify".equals(args[0]);
+        if (!probe && !prepare && !prepareAndVerify) throw fail(Code.MPP_WRITE_INVALID);
         Path input = Path.of(args[1]);
-        Path license = Path.of(args[probe ? 2 : 4]);
-        JsonNode request = prepare ? readJson(Path.of(args[2])) : null;
+        Path requestPath = prepare || prepareAndVerify ? Path.of(args[2]) : null;
+        Path license = Path.of(args[probe ? 2 : prepareAndVerify ? 4 : 4]);
+        Path response = prepareAndVerify ? Path.of(args[5]) : null;
+        JsonNode request = prepare || prepareAndVerify ? readJson(requestPath) : null;
         MppResourceChange resourceChange = prepare && isResourceChange(request)
                 ? readResourceChange(request) : null;
-        Change change = prepare && resourceChange == null ? parseChange(request) : null;
-        Path output = prepare ? Path.of(args[3]) : null;
-        if (prepare && Files.exists(output, LinkOption.NOFOLLOW_LINKS)) throw fail(Code.MPP_WRITE_INVALID);
+        if (prepareAndVerify && isResourceChange(request)) resourceChange = readResourceChange(request);
+        Change change = (prepare || prepareAndVerify) && resourceChange == null ? parseChange(request) : null;
+        Path output = prepare || prepareAndVerify ? Path.of(args[3]) : null;
+        if ((prepare || prepareAndVerify) && Files.exists(output, LinkOption.NOFOLLOW_LINKS)) {
+            throw fail(Code.MPP_WRITE_INVALID);
+        }
 
         // MPXJ reads the full embedded project without expanding links or going through the UI task list.
         ProjectFile source = readSource(input);
-        Task sourceTask = prepare && change != null ? validateTarget(source, change) : null;
-        if (prepare && resourceChange != null) validateResourceChange(source, resourceChange);
-        checkNoExternalProjects(source, prepare && change != null && change.op() == Operation.DELETE
+        Task sourceTask = (prepare || prepareAndVerify) && change != null ? validateTarget(source, change) : null;
+        if ((prepare || prepareAndVerify) && resourceChange != null) validateResourceChange(source, resourceChange);
+        checkNoExternalProjects(source, (prepare || prepareAndVerify) && change != null && change.op() == Operation.DELETE
                 ? Code.MPP_WRITE_DELETE_BLOCKED : Code.MPP_WRITE_UNSUPPORTED);
-        if (prepare && change != null && change.options().hasChanges()) {
+        if ((prepare || prepareAndVerify) && change != null && change.options().hasChanges()) {
             if (change.child() != null && source.getTasks().size() >= MAX_TASKS - 1) throw fail(Code.MPP_RESOURCE_LIMIT);
             MppTaskOptions.validate(source, sourceTask, change.options(), change.child() == null ? null : change.child().options());
         }
-        Schedule schedule = prepare && change != null ? schedule(source, sourceTask, change) : null;
-        DurationDelta duration = prepare && change != null ? durationDelta(source, sourceTask, schedule) : null;
+        Schedule schedule = (prepare || prepareAndVerify) && change != null ? schedule(source, sourceTask, change) : null;
+        DurationDelta duration = (prepare || prepareAndVerify) && change != null ? durationDelta(source, sourceTask, schedule) : null;
         Aspose sdk;
         try {
             sdk = new Aspose();
@@ -125,13 +134,22 @@ public final class MppTaskWriter {
         if (original.protectedFile()) throw fail(Code.MPP_WRITE_PROTECTED);
         if (!original.readable() || original.format() != sdk.mpp14) throw fail(Code.MPP_WRITE_UNSUPPORTED);
         Object project = sdk.open(input);
-        sdk.checkNativeLinks(project, prepare && change != null && change.op() == Operation.DELETE ? change.uid() : null);
+        sdk.checkNativeLinks(project, (prepare || prepareAndVerify) && change != null && change.op() == Operation.DELETE ? change.uid() : null);
         if (probe) return null;
 
+        new MppNativeStyles().preserveExistingBackgroundPatterns(project, input);
+        Integer styleViewUid = resourceChange == null ? MppViewStyleReader.primaryStyleViewId(input, source) : null;
         int uid = resourceChange != null
                 ? sdk.applyResource(project, source, resourceChange)
-                : sdk.apply(project, source, sourceTask, change, schedule, duration);
+                : sdk.apply(project, source, sourceTask, change, schedule, duration, styleViewUid);
         writeTemp(sdk, project, output, original);
+        if (prepareAndVerify) {
+            try {
+                MppReadbackGuard.verifyPrepared(input, source, output, requestPath, uid, response);
+            } catch (Exception error) {
+                throw new VerificationFailure(MppReadbackGuard.diagnostic(error));
+            }
+        }
         return uid;
     }
 
@@ -500,6 +518,12 @@ public final class MppTaskWriter {
         private Failure(Code code) { this.code = code; }
     }
 
+    private static final class VerificationFailure extends Exception {
+        final String code;
+
+        private VerificationFailure(String code) { this.code = code; }
+    }
+
     static Failure fail(Code code) { return new Failure(code); }
 
     private static final class OutputLimit extends IOException { }
@@ -734,14 +758,15 @@ public final class MppTaskWriter {
                     MppResourceChange.rateFormat(change.rateUnit()));
         }
 
-        int apply(Object project, ProjectFile source, Task sourceTask, Change change, Schedule days, DurationDelta duration)
+        int apply(Object project, ProjectFile source, Task sourceTask, Change change, Schedule days, DurationDelta duration,
+                  Integer styleViewUid)
                 throws Exception {
             int originalMode = (int) invoke(getMode, project);
             int result;
             if (change.options().hasChanges() && change.op() != Operation.DELETE) {
-                result = mutateWithOptions(project, source, sourceTask, change, days, duration);
+                result = mutateWithOptions(project, source, sourceTask, change, days, duration, styleViewUid);
             } else {
-                result = mutate(project, source, sourceTask, change, days, duration);
+                result = mutate(project, source, sourceTask, change, days, duration, styleViewUid);
                 restoreManualSchedule(project, source);
                 restoreAssignmentFields(project, source);
             }
@@ -751,7 +776,7 @@ public final class MppTaskWriter {
         }
 
         private int mutateWithOptions(Object project, ProjectFile source, Task sourceTask, Change change,
-                                      Schedule days, DurationDelta duration) throws Exception {
+                                      Schedule days, DurationDelta duration, Integer styleViewUid) throws Exception {
             MppTaskOptions options = change.options();
             int oldParent = sourceTask == null ? 0 : MppTaskOptions.parentUid(sourceTask);
             int newParent = options.parentUid() == null ? oldParent : options.parentUid();
@@ -776,7 +801,7 @@ public final class MppTaskWriter {
             if (result <= 0 || (add ? source.getTaskByUniqueID(result) != null : result != change.uid())) {
                 throw fail(Code.MPP_WRITE_TASK);
             }
-            applyScalars(project, source, sourceTask, task, change, days, duration);
+            applyScalars(project, source, sourceTask, task, change, days, duration, styleViewUid);
             Object childTask = null;
             if (options.isSummary()) {
                 if (change.child() != null) {
@@ -785,7 +810,7 @@ public final class MppTaskWriter {
                     int childUid = (int) invoke(uid, childTask);
                     if (childUid <= 0 || childUid == result || source.getTaskByUniqueID(childUid) != null) throw fail(Code.MPP_WRITE_TASK);
                     Schedule childDays = schedule(source, null, child);
-                    applyScalars(project, source, null, childTask, child, childDays, durationDelta(source, null, childDays));
+                    applyScalars(project, source, null, childTask, child, childDays, durationDelta(source, null, childDays), styleViewUid);
                 } else {
                     Task previous = source.getTaskByUniqueID(options.childUid());
                     parents.add(MppTaskOptions.parentUid(previous));
@@ -890,7 +915,7 @@ public final class MppTaskWriter {
         }
 
         private int mutate(Object project, ProjectFile source, Task sourceTask, Change change, Schedule days,
-                DurationDelta duration) throws Exception {
+                DurationDelta duration, Integer styleViewUid) throws Exception {
             Object root = invoke(getRoot, project);
             Object top = invoke(children, root);
             Object task;
@@ -922,12 +947,12 @@ public final class MppTaskWriter {
                 invoke(delete, task);
                 return taskUid;
             }
-            applyScalars(project, source, sourceTask, task, change, days, duration);
+            applyScalars(project, source, sourceTask, task, change, days, duration, styleViewUid);
             return taskUid;
         }
 
         private void applyScalars(Object project, ProjectFile source, Task sourceTask, Object task, Change change,
-                                  Schedule days, DurationDelta duration) throws Exception {
+                                  Schedule days, DurationDelta duration, Integer styleViewUid) throws Exception {
             boolean manualTask = (days.start() != null || days.finish() != null)
                     && (sourceTask == null ? (boolean) invoke(nullableToBoolean, null, invoke(isManual, task))
                             : sourceTask.getTaskMode() == TaskMode.MANUALLY_SCHEDULED);
@@ -958,7 +983,7 @@ public final class MppTaskWriter {
                 invoke(setNotesRtf, task, change.notes().isEmpty() ? "" : rtf(change.notes()));
             }
             if (change.hasColors()) {
-                new MppNativeStyles().apply(project, (int) invoke(uid, task), change.fontColor(), change.backgroundColor());
+                new MppNativeStyles().apply(project, styleViewUid, (int) invoke(uid, task), change.fontColor(), change.backgroundColor());
             }
         }
 

@@ -8,8 +8,10 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Native task row font and background color edits via Aspose.Tasks TableTextStyle. */
@@ -20,12 +22,13 @@ final class MppNativeStyles {
     private final Class<?> ganttChartView;
     private final int fieldUndefined, fieldTaskName, solidFill, hollow;
     private final Constructor<?> newTableTextStyle;
-    private final Method getDefaultView, getViews, getTableTextStyles;
+    private final Method getDefaultView, getViews, getViewUid, getTableTextStyles;
     private final Method getRowUid, getField, setField;
-    private final Method setColor, setBackgroundColor, setBackgroundPattern;
+    private final Method setColor, getBackgroundColor, setBackgroundColor, getBackgroundPattern, setBackgroundPattern;
 
     MppNativeStyles() throws ReflectiveOperationException {
         Class<?> project = type("Project");
+        Class<?> view = type("View");
         ganttChartView = type("GanttChartView");
         Class<?> tableTextStyle = type("TableTextStyle");
         Class<?> field = type("Field");
@@ -39,12 +42,15 @@ final class MppNativeStyles {
         newTableTextStyle = tableTextStyle.getConstructor(int.class);
         getDefaultView = project.getMethod("getDefaultView");
         getViews = project.getMethod("getViews");
-        getTableTextStyles = ganttChartView.getMethod("getTableTextStyles");
+        getViewUid = view.getMethod("getUid");
+        getTableTextStyles = view.getMethod("getTableTextStyles");
         getRowUid = tableTextStyle.getMethod("getRowUid");
         getField = tableTextStyle.getMethod("getField");
         setField = tableTextStyle.getMethod("setField", int.class);
         setColor = tableTextStyle.getMethod("setColor", Color.class);
+        getBackgroundColor = tableTextStyle.getMethod("getBackgroundColor");
         setBackgroundColor = tableTextStyle.getMethod("setBackgroundColor", Color.class);
+        getBackgroundPattern = tableTextStyle.getMethod("getBackgroundPattern");
         setBackgroundPattern = tableTextStyle.getMethod("setBackgroundPattern", int.class);
     }
 
@@ -64,9 +70,42 @@ final class MppNativeStyles {
         return new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
     }
 
-    void apply(Object sdkProject, int taskUid, String fontColor, String backgroundColor) throws Exception {
+    /**
+     * Aspose.Tasks reads MPP14 TableTextStyle records whose background pattern flag (0x80) is not
+     * set as {@code BackgroundPattern.Hollow} (0) even when Microsoft Project stored {@code SolidFill} (1).
+     * Re-saving with {@code WriteViewData=true} then overwrites {@code pat=0}, hiding all existing
+     * cell/row background colors. Restore non-transparent patterns across all views before saving.
+     */
+    void preserveExistingBackgroundPatterns(Object sdkProject, Path input) throws Exception {
+        Object views = invoke(getViews, sdkProject);
+        if (!(views instanceof Iterable<?> iterable)) return;
+        Map<MppViewStyleReader.StyleKey, Integer> rawPatterns =
+                MppViewStyleReader.readMpp14BackgroundPatterns(input);
+        for (Object view : iterable) {
+            if (view == null) continue;
+            int viewUid = (int) invoke(getViewUid, view);
+            @SuppressWarnings("unchecked")
+            List<Object> styles = (List<Object>) invoke(getTableTextStyles, view);
+            if (styles == null || styles.isEmpty()) continue;
+            for (Object item : styles) {
+                if (item == null) continue;
+                Color bg = (Color) invoke(getBackgroundColor, item);
+                if (bg == null || bg.getAlpha() != 255) continue;
+                int currentPattern = (int) invoke(getBackgroundPattern, item);
+                if (currentPattern != hollow) continue;
+                int rowUid = (int) invoke(getRowUid, item);
+                int field = (int) invoke(getField, item);
+                Integer rawPattern = rawPatterns.get(new MppViewStyleReader.StyleKey(viewUid, rowUid, field));
+                if (rawPattern != null && rawPattern == 0) continue;
+                invoke(setBackgroundPattern, item, rawPattern != null && rawPattern > 0 ? rawPattern : solidFill);
+            }
+        }
+    }
+
+    void apply(Object sdkProject, Integer preferredViewUid, int taskUid, String fontColor, String backgroundColor)
+            throws Exception {
         if (fontColor == null && backgroundColor == null) return;
-        Object view = findGanttView(sdkProject);
+        Object view = findTargetView(sdkProject, preferredViewUid);
         if (view == null) throw fail(MPP_WRITE_FAILED);
         @SuppressWarnings("unchecked")
         List<Object> styles = (List<Object>) invoke(getTableTextStyles, view);
@@ -106,16 +145,23 @@ final class MppNativeStyles {
         }
     }
 
-    private Object findGanttView(Object sdkProject) throws Exception {
+    private Object findTargetView(Object sdkProject, Integer preferredViewUid) throws Exception {
+        Object views = invoke(getViews, sdkProject);
+        if (preferredViewUid != null && views instanceof Iterable<?> iterable) {
+            for (Object view : iterable) {
+                if (view != null && (int) invoke(getViewUid, view) == preferredViewUid) {
+                    return view;
+                }
+            }
+        }
         Object defaultView = invoke(getDefaultView, sdkProject);
         if (defaultView != null && ganttChartView.isInstance(defaultView)) return defaultView;
-        Object views = invoke(getViews, sdkProject);
         if (views instanceof Iterable<?> iterable) {
             for (Object view : iterable) {
                 if (ganttChartView.isInstance(view)) return view;
             }
         }
-        return null;
+        return defaultView;
     }
 
     private static Class<?> type(String name) throws ClassNotFoundException {

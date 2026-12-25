@@ -70,6 +70,7 @@ public final class MppReadbackGuard {
     }
 
     static String diagnostic(Exception error) {
+        if (error instanceof LimitExceeded) return "MPP_RESOURCE_LIMIT";
         return error instanceof Mismatch mismatch && mismatch.group != null
             ? "MPP_WRITE_VERIFY_" + mismatch.group.name() : "MPP_WRITE_VERIFY";
     }
@@ -83,6 +84,23 @@ public final class MppReadbackGuard {
         if (bytes.length > MAX_CHANGE_BYTES) throw new LimitExceeded();
         JsonNode requestJson = JSON.readTree(bytes);
         ProjectFile before = readMpp(original);
+        verifyPrepared(original, before, staged, requestJson, uid, output);
+    }
+
+    /** Verifies a staged project when the caller already parsed the original. */
+    static void verifyPrepared(Path original, ProjectFile before, Path staged, Path request, int uid, Path output)
+            throws Exception {
+        check(Files.isRegularFile(request), "change file");
+        byte[] bytes;
+        try (var input = Files.newInputStream(request)) {
+            bytes = input.readNBytes(MAX_CHANGE_BYTES + 1);
+        }
+        if (bytes.length > MAX_CHANGE_BYTES) throw new LimitExceeded();
+        verifyPrepared(original, before, staged, JSON.readTree(bytes), uid, output);
+    }
+
+    private static void verifyPrepared(Path original, ProjectFile before, Path staged, JsonNode requestJson,
+            int uid, Path output) throws Exception {
         if (requestJson != null && "resource".equals(requestJson.path("scope").asText())) {
             MppResourceChange resourceChange;
             try {
@@ -98,10 +116,10 @@ public final class MppReadbackGuard {
             } catch (Exception error) {
                 throw new Mismatch(Group.READ, "staged MPP read", error);
             }
-            verifyResourceMutation(before, after, resourceChange, uid);
+            verifyResourceMutation(original, before, staged, after, resourceChange, uid);
             try (var stream = new java.io.BufferedOutputStream(
                     Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024)) {
-                MppParser.writeProjectJson(after, stream);
+                MppParser.writeProjectJson(staged, after, stream);
             }
             return;
         }
@@ -114,11 +132,11 @@ public final class MppReadbackGuard {
         } catch (Exception error) {
             throw new Mismatch(Group.READ, "staged MPP read", error);
         }
-        verify(before, after, change, uid);
+        verify(original, before, staged, after, change, uid);
         // A fresh output path also prevents accidentally overwriting either input via an alias.
         try (var stream = new java.io.BufferedOutputStream(
                 Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024)) {
-            MppParser.writeProjectJson(after, stream);
+            MppParser.writeProjectJson(staged, after, stream);
         }
     }
 
@@ -220,6 +238,11 @@ public final class MppReadbackGuard {
     }
 
     static void verify(ProjectFile before, ProjectFile after, Change change, int uid) throws IOException {
+        verify(null, before, null, after, change, uid);
+    }
+
+    static void verify(Path original, ProjectFile before, Path staged, ProjectFile after, Change change, int uid)
+            throws IOException {
         check(uid > 0 && (change.operation == Operation.ADD || Objects.equals(change.uid, uid)), "changed UID");
         check(before.getIgnoredErrors().isEmpty(), "incomplete original MPP read");
         if (!after.getIgnoredErrors().isEmpty()) throw new Mismatch(Group.READ, "incomplete staged MPP read", null);
@@ -231,7 +254,7 @@ public final class MppReadbackGuard {
         });
         TaskScope tasks = verifyGroup(Group.TASK, () -> verifyTasks(before, after, change, uid));
         verifyGroup(Group.TASK, () -> {
-            verifyTaskColors(after, change, uid);
+            verifyTaskColors(original, before, staged, after, tasks, change, uid);
             return null;
         });
         verifyGroup(Group.DEPENDENCY, () -> {
@@ -383,18 +406,41 @@ public final class MppReadbackGuard {
         return new TaskScope(oldTasks, newTasks, Set.copyOf(rollups), Map.copyOf(relationEdits));
     }
 
-    private static void verifyTaskColors(ProjectFile after, Change change, int uid) throws IOException {
-        if (change.operation == Operation.DELETE) return;
-        if (change.fontColor == null && change.backgroundColor == null) return;
-        MppParser.TaskStyle style = MppParser.extractTaskStyles(after).get(uid);
-        if (change.fontColor != null) {
-            String expected = change.fontColor.isEmpty() ? null : change.fontColor;
-            same(expected, style == null ? null : style.fontColor(), "task font color");
+    private static void verifyTaskColors(
+            Path original, ProjectFile before, Path staged, ProjectFile after,
+            TaskScope tasks, Change change, int uid) throws IOException {
+        Map<Integer, MppParser.TaskStyle> beforeStyles = MppParser.extractTaskStyles(original, before);
+        Map<Integer, MppParser.TaskStyle> afterStyles = MppParser.extractTaskStyles(staged, after);
+
+        for (Integer taskUid : tasks.before.keySet()) {
+            if (change.operation == Operation.DELETE && taskUid == uid) continue;
+            MppParser.TaskStyle oldStyle = beforeStyles.get(taskUid);
+            MppParser.TaskStyle newStyle = afterStyles.get(taskUid);
+            if (change.operation == Operation.EDIT && taskUid == uid) {
+                verifyEditedTaskStyle(oldStyle, newStyle, change.fontColor, change.backgroundColor);
+            } else {
+                same(oldStyle == null ? null : oldStyle.fontColor(),
+                        newStyle == null ? null : newStyle.fontColor(), "unchanged task font color");
+                same(oldStyle == null ? null : oldStyle.backgroundColor(),
+                        newStyle == null ? null : newStyle.backgroundColor(), "unchanged task background color");
+            }
         }
-        if (change.backgroundColor != null) {
-            String expected = change.backgroundColor.isEmpty() ? null : change.backgroundColor;
-            same(expected, style == null ? null : style.backgroundColor(), "task background color");
+        if (change.operation == Operation.ADD) {
+            verifyEditedTaskStyle(null, afterStyles.get(uid), change.fontColor, change.backgroundColor);
         }
+    }
+
+    private static void verifyEditedTaskStyle(
+            MppParser.TaskStyle oldStyle, MppParser.TaskStyle newStyle,
+            String fontChange, String bgChange) throws IOException {
+        String expectedFont = fontChange == null
+                ? (oldStyle == null ? null : oldStyle.fontColor())
+                : (fontChange.isEmpty() ? null : fontChange);
+        String expectedBg = bgChange == null
+                ? (oldStyle == null ? null : oldStyle.backgroundColor())
+                : (bgChange.isEmpty() ? null : bgChange);
+        same(expectedFont, newStyle == null ? null : newStyle.fontColor(), "task font color");
+        same(expectedBg, newStyle == null ? null : newStyle.backgroundColor(), "task background color");
     }
 
     private static Set<Integer> ancestors(ProjectFile project, Map<Integer, Task> tasks, Task task) throws IOException {
@@ -508,7 +554,8 @@ public final class MppReadbackGuard {
 
     private static Integer calendarUid(ProjectCalendar calendar) { return calendar == null ? null : calendar.getUniqueID(); }
 
-    private static void verifyResourceMutation(ProjectFile before, ProjectFile after, MppResourceChange change, int uid)
+    private static void verifyResourceMutation(
+            Path original, ProjectFile before, Path staged, ProjectFile after, MppResourceChange change, int uid)
             throws IOException {
         check(uid > 0 && (change.operation() == MppResourceChange.Operation.ADD || change.uids().contains(uid)), "changed resource UID");
         check(before.getIgnoredErrors().isEmpty(), "incomplete original MPP read");
@@ -525,6 +572,16 @@ public final class MppReadbackGuard {
             same(taskTotals(entry.getValue(), before.getProjectProperties(), false),
                     taskTotals(b, after.getProjectProperties(), false), "unrelated task totals");
             same(baseline(entry.getValue(), before.getProjectProperties()), baseline(b, after.getProjectProperties()), "unrelated task baseline");
+        }
+        Map<Integer, MppParser.TaskStyle> beforeStyles = MppParser.extractTaskStyles(original, before);
+        Map<Integer, MppParser.TaskStyle> afterStyles = MppParser.extractTaskStyles(staged, after);
+        for (Integer taskUid : oldTasks.keySet()) {
+            MppParser.TaskStyle oldStyle = beforeStyles.get(taskUid);
+            MppParser.TaskStyle newStyle = afterStyles.get(taskUid);
+            same(oldStyle == null ? null : oldStyle.fontColor(),
+                    newStyle == null ? null : newStyle.fontColor(), "unchanged task font color");
+            same(oldStyle == null ? null : oldStyle.backgroundColor(),
+                    newStyle == null ? null : newStyle.backgroundColor(), "unchanged task background color");
         }
         same(links(before, oldTasks, null), links(after, newTasks, null), "dependency topology or lag");
         same(calendarMap(before), calendarMap(after), "calendar rules");

@@ -51,21 +51,122 @@ final class MppViewStyleReader {
 
     private MppViewStyleReader() { }
 
+    record StyleKey(int viewId, int rowUid, int fieldId) { }
+
     static Map<Integer, MppParser.TaskStyle> extractTaskStyles(Path input, ProjectFile project) {
         if (project == null || project.getViews() == null) return Map.of();
         List<View> candidates = candidateViews(project);
         if (candidates.isEmpty()) return Map.of();
 
         for (View view : candidates) {
-            if (view instanceof GanttChartView gantt) {
-                Map<Integer, MppParser.TaskStyle> styles = extractFromTableFontStyles(gantt.getTableFontStyles());
-                if (!styles.isEmpty()) return styles;
-            } else if (input != null && view.getID() != null && isMpp14(project)) {
-                Map<Integer, MppParser.TaskStyle> styles = readMpp14ViewStyles(input, project, view.getID());
-                if (!styles.isEmpty()) return styles;
-            }
+            Map<Integer, MppParser.TaskStyle> styles = extractViewStyles(input, project, view);
+            if (!styles.isEmpty()) return styles;
         }
         return Map.of();
+    }
+
+    static Integer primaryStyleViewId(Path input, ProjectFile project) {
+        if (project == null || project.getViews() == null) return null;
+        List<View> candidates = candidateViews(project);
+        if (candidates.isEmpty()) return null;
+
+        Integer fallbackId = null;
+        for (View view : candidates) {
+            if (fallbackId == null && view.getID() != null) {
+                fallbackId = view.getID();
+            }
+            if (!extractViewStyles(input, project, view).isEmpty() && view.getID() != null) {
+                return view.getID();
+            }
+        }
+        return fallbackId;
+    }
+
+    private static Map<Integer, MppParser.TaskStyle> extractViewStyles(
+            Path input, ProjectFile project, View view) {
+        if (view instanceof GanttChartView gantt) {
+            return extractFromTableFontStyles(gantt.getTableFontStyles());
+        }
+        if (input != null && view.getID() != null && isMpp14(project)) {
+            return readMpp14ViewStyles(input, project, view.getID());
+        }
+        return Map.of();
+    }
+
+    /**
+     * Reads raw MPP14 background pattern values per (viewId, rowUid, normalizedFieldId) so the
+     * writer can restore non-transparent patterns that Aspose.Tasks resets to Hollow on load.
+     * Field ID {@code -1} (whole row) is normalized to {@code 0} ({@code Field.Undefined}).
+     */
+    static Map<StyleKey, Integer> readMpp14BackgroundPatterns(Path input) {
+        if (input == null) return Map.of();
+        try (POIFSFileSystem fs = new POIFSFileSystem(input.toFile(), true)) {
+            DirectoryEntry root = fs.getRoot();
+            if (!root.hasEntry(MPP14_VIEW_DIR)) return Map.of();
+            DirectoryEntry viewRoot = (DirectoryEntry) root.getEntry(MPP14_VIEW_DIR);
+            if (!viewRoot.hasEntry(VIEW_SUBDIR)) return Map.of();
+            DirectoryEntry viewDir = (DirectoryEntry) viewRoot.getEntry(VIEW_SUBDIR);
+            if (!viewDir.hasEntry("VarMeta") || !viewDir.hasEntry("Var2Data")) return Map.of();
+
+            List<int[]> viewEntries = readVarMeta12Entries(viewDir, VIEW_PROPERTIES_TYPE);
+            if (viewEntries.isEmpty()) return Map.of();
+
+            Map<StyleKey, Integer> patterns = new HashMap<>();
+            for (int[] entry : viewEntries) {
+                int viewId = entry[0];
+                int propsOffset = entry[1];
+                byte[] propsBytes;
+                try (InputStream varData = new DocumentInputStream((DocumentEntry) viewDir.getEntry("Var2Data"))) {
+                    propsBytes = readVar2DataEntry(varData, propsOffset);
+                }
+                if (propsBytes == null) continue;
+                byte[] columnProps = findProps9Entry(propsBytes, COLUMN_PROPERTIES_KEY);
+                if (columnProps == null || columnProps.length < MPP14_STYLE_RECORD_SIZE) continue;
+                int count = columnProps.length / MPP14_STYLE_RECORD_SIZE;
+                for (int i = 0; i < count; i++) {
+                    int offset = i * MPP14_STYLE_RECORD_SIZE;
+                    int rowUid = ByteArrayHelper.getInt(columnProps, offset);
+                    if (rowUid <= 0) continue;
+                    int fieldId = ByteArrayHelper.getInt(columnProps, offset + 4);
+                    int normalizedField = fieldId == -1 ? 0 : fieldId;
+                    int pattern = ByteArrayHelper.getShort(columnProps, offset + 36);
+                    int flags = ByteArrayHelper.getShort(columnProps, offset + 40);
+                    StyleKey key = new StyleKey(viewId, rowUid, normalizedField);
+                    if ((flags & FLAG_BG_PATTERN_CHANGED) != 0 && pattern == 0) {
+                        patterns.put(key, 0);
+                    } else if (pattern > 0) {
+                        patterns.put(key, pattern);
+                    }
+                }
+            }
+            return patterns;
+        } catch (Exception ignored) {
+            return Map.of();
+        }
+    }
+
+    private static List<int[]> readVarMeta12Entries(DirectoryEntry viewDir, int targetType) throws IOException {
+        try (InputStream in = new DocumentInputStream((DocumentEntry) viewDir.getEntry("VarMeta"))) {
+            byte[] header = readExact(in, 24);
+            if (header == null) return List.of();
+            int magic = ByteArrayHelper.getInt(header, 0);
+            if (magic != 0 && magic != VARMETA12_MAGIC) return List.of();
+            int itemCount = ByteArrayHelper.getInt(header, 8);
+            if (itemCount <= 0 || itemCount > 100_000) return List.of();
+
+            List<int[]> result = new ArrayList<>();
+            byte[] entry = new byte[12];
+            for (int i = 0; i < itemCount; i++) {
+                if (!readFully(in, entry)) break;
+                int id = ByteArrayHelper.getInt(entry, 0);
+                int offset = ByteArrayHelper.getInt(entry, 4);
+                int type = ByteArrayHelper.getShort(entry, 8);
+                if (type == targetType && offset >= 0) {
+                    result.add(new int[]{id, offset});
+                }
+            }
+            return result;
+        }
     }
 
     private static List<View> candidateViews(ProjectFile project) {
@@ -331,7 +432,7 @@ final class MppViewStyleReader {
             if (bgPatternChanged && bgPattern == BackgroundPattern.TRANSPARENT) {
                 bgs.remove(rowUid);
             } else if (bgColorChanged) {
-                if (bgColor != null && bgPattern != BackgroundPattern.TRANSPARENT) {
+                if (bgColor != null && (!bgPatternChanged || bgPattern != BackgroundPattern.TRANSPARENT)) {
                     bgs.put(rowUid, MppParser.hexColor(bgColor));
                 } else {
                     bgs.remove(rowUid);

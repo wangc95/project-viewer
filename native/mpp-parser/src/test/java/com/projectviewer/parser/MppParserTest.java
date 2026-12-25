@@ -105,12 +105,14 @@ class MppParserTest {
         // Record 2: TaskName (fieldId = 0x0b40000e) bg=#FEE599 (fallback when no whole-row)
         // Record 3: TaskName on row 10 with bg=#FFFFFF (should be shadowed by whole-row #C5E0B3)
         // Record 4: whole-row on row 12 with bg=#FF0000 then cleared by Transparent pattern
-        byte[] records = new byte[44 * 5];
+        // Record 5: whole-row on row 13 with bg=#93C5FD, pat=0 (Hollow), bgPatternChanged=false
+        byte[] records = new byte[44 * 6];
         writeStyleRecord(records, 0, 10, -1, 0xDC, 0x26, 0x26, 0xC5, 0xE0, 0xB3, 1, 0x48);
         writeStyleRecord(records, 44, 10, 0x0B40000E, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 1, 0x40);
         writeStyleRecord(records, 88, 11, 0x0B40000E, -1, 0, 0, 0xFE, 0xE5, 0x99, 1, 0x40);
         writeStyleRecord(records, 132, 12, -1, -1, 0, 0, 0xFF, 0x00, 0x00, 1, 0x40);
         writeStyleRecord(records, 176, 12, -1, -1, 0, 0, 0xFF, 0x00, 0x00, 0, 0x80);
+        writeStyleRecord(records, 220, 13, -1, -1, 0, 0, 0x93, 0xC5, 0xFD, 0, 0x40);
 
         // Wrap in a Props9 container with an odd-length preceding entry to verify alignment.
         byte[] props9 = buildProps9(Map.of(
@@ -123,6 +125,7 @@ class MppParserTest {
         assertEquals(new MppParser.TaskStyle("#DC2626", "#C5E0B3"), styles.get(10));
         assertEquals(new MppParser.TaskStyle(null, "#FEE599"), styles.get(11));
         assertNull(styles.get(12));
+        assertEquals(new MppParser.TaskStyle(null, "#93C5FD"), styles.get(13));
     }
 
     private static void writeStyleRecord(
