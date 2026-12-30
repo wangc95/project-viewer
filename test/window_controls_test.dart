@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:project_viewer/main.dart';
+import 'package:project_viewer/models/project.dart';
+import 'package:project_viewer/screens/workspace_screen.dart';
 import 'package:project_viewer/widgets/window_controls.dart';
 
 import 'support/app_updates.dart';
@@ -185,5 +187,46 @@ void main() {
       calls,
       containsAll(['isMaximized', 'minimize', 'toggleMaximize', 'close']),
     );
+  });
+
+  testWidgets('workspace close button delegates to close confirmation', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      return call.method == 'isMaximized' ? false : null;
+    });
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    tester.view.physicalSize = const Size(1200, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+    });
+    var closeRequests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkspaceScreen(
+          project: Project.demo(),
+          onHome: () {},
+          onPick: () {},
+          showWindowControls: true,
+          onCloseWindow: () => closeRequests++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(closeRequests, 1);
+    expect(calls, isNot(contains('close')));
   });
 }

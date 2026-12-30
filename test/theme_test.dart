@@ -5,10 +5,13 @@ import 'package:project_viewer/screens/welcome_screen.dart';
 import 'package:project_viewer/screens/workspace_screen.dart';
 import 'package:project_viewer/widgets/design_system.dart';
 import 'package:project_viewer/widgets/theme_toggle_button.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/app_updates.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('theme cycles across pages and follows system brightness', (
     tester,
   ) async {
@@ -97,5 +100,49 @@ void main() {
     );
     await cycle();
     expectTheme(ThemeMode.light, Brightness.light, Icons.light_mode_outlined);
+  });
+
+  testWidgets('theme choice persists after closing and reopening the app', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1018);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.system,
+    );
+
+    await tester.tap(find.byType(ThemeToggleButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ThemeToggleButton));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.dark,
+    );
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('theme_mode_v1'), 'dark');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      ProjectViewerApp(updateController: createTestUpdateController()),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.dark,
+    );
+    expect(
+      tester.widget<ThemeToggleButton>(find.byType(ThemeToggleButton)).mode,
+      ThemeMode.dark,
+    );
   });
 }

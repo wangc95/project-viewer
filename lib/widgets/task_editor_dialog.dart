@@ -531,7 +531,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
           Text(
-            '保存将替换原 MPP 文件「${widget.fileName}」，不会自动创建备份。',
+            '修改将缓存到文档旁的临时文件，点击顶栏“保存”后才会替换「${widget.fileName}」。',
             style: TextStyle(fontSize: 11, height: 1.5, color: colors.muted),
           ),
         ],
@@ -577,7 +577,8 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog>
               value: _backgroundColor,
               presets: taskBackgroundColorPresets,
               enabled: !_saving,
-              onChanged: (value) => _updateDraft(() => _backgroundColor = value),
+              onChanged: (value) =>
+                  _updateDraft(() => _backgroundColor = value),
             ),
             if (options != null) ...[
               _section('层级与分配'),

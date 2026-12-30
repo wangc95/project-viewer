@@ -148,13 +148,18 @@ void main() {
           configuration: licensedConfiguration,
         );
         const newName = '改名后的任务';
-        final result = await session.save(
+        final staged = await session.save(
           MppTaskChange(
             operation: MppTaskOperation.edit,
             uid: task.uid,
             name: newName,
           ),
         );
+        await _expectStagedDraft(file, staged, original);
+        expect(session.hasUnsavedChanges, isTrue);
+        expect(await file.readAsBytes(), original);
+        final result = (await session.commit())!;
+        expect(session.hasUnsavedChanges, isFalse);
         final bytes = await _expectSavedBytes(file, result, original);
         await _expectFiles(file);
         final reopened = await ProjectImporter.read(bytes, name);
@@ -195,13 +200,16 @@ void main() {
       );
       final first = await open();
       final stale = await open();
-      final saved = await first.save(
+      final staged = await first.save(
         MppTaskChange(
           operation: MppTaskOperation.edit,
           uid: task.uid,
           name: 'First edit',
         ),
       );
+      await _expectStagedDraft(file, staged, original);
+      expect(await file.readAsBytes(), original);
+      final saved = (await first.commit())!;
       final bytes = await _expectSavedBytes(file, saved, original);
       await _expectFiles(file);
       await expectLater(
@@ -235,23 +243,29 @@ void main() {
       configuration: licensedConfiguration,
     );
     final finish = DateTime(2018, 10, 19);
-    final saved = await session.save(
+    final staged = await session.save(
       MppTaskChange(
         operation: MppTaskOperation.edit,
         uid: task.uid,
         finish: finish,
       ),
     );
+    await _expectStagedDraft(file, staged, original);
+    expect(await file.readAsBytes(), original);
+    final saved = (await session.commit())!;
     final afterDateEdit = await _expectSavedBytes(file, saved, original);
     await _expectFiles(file);
     const notes = '修改日期后再次保存';
-    final savedAgain = await session.save(
+    final stagedAgain = await session.save(
       MppTaskChange(
         operation: MppTaskOperation.edit,
         uid: task.uid,
         notes: notes,
       ),
     );
+    await _expectStagedDraft(file, stagedAgain, afterDateEdit);
+    expect(await file.readAsBytes(), afterDateEdit);
+    final savedAgain = (await session.commit())!;
     final bytes = await _expectSavedBytes(file, savedAgain, afterDateEdit);
     await _expectFiles(file);
     final reopened = await ProjectImporter.read(bytes, name);
@@ -287,7 +301,7 @@ void main() {
         sha256.convert(original).toString(),
         configuration: licensedConfiguration,
       );
-      final saved = await session.save(
+      final stagedAdd = await session.save(
         MppTaskChange(
           operation: MppTaskOperation.add,
           name: '新增任务',
@@ -296,6 +310,9 @@ void main() {
           progress: 0,
         ),
       );
+      await _expectStagedDraft(file, stagedAdd, original);
+      expect(await file.readAsBytes(), original);
+      final saved = (await session.commit())!;
       final afterAdd = await _expectSavedBytes(file, saved, original);
       await expectUnchangedBackup();
       expect(saved.project.hasBaseline, isTrue);
@@ -311,7 +328,7 @@ void main() {
         added.name,
       );
 
-      final edited = await session.save(
+      final stagedEdit = await session.save(
         MppTaskChange(
           operation: MppTaskOperation.edit,
           uid: added.uid,
@@ -320,6 +337,9 @@ void main() {
           notes: '本地备注',
         ),
       );
+      await _expectStagedDraft(file, stagedEdit, afterAdd);
+      expect(await file.readAsBytes(), afterAdd);
+      final edited = (await session.commit())!;
       final afterEdit = await _expectSavedBytes(file, edited, afterAdd);
       await expectUnchangedBackup();
       final reopened = await ProjectImporter.read(afterEdit, '计划.mpp');
@@ -344,15 +364,121 @@ void main() {
       expect(await file.readAsBytes(), afterEdit);
       await expectUnchangedBackup();
 
-      final deleted = await session.save(
+      final stagedDelete = await session.save(
         MppTaskChange(operation: MppTaskOperation.delete, uid: added.uid),
       );
+      await _expectStagedDraft(file, stagedDelete, afterEdit);
+      expect(await file.readAsBytes(), afterEdit);
+      final deleted = (await session.commit())!;
       final bytes = await _expectSavedBytes(file, deleted, afterEdit);
       await expectUnchangedBackup();
       final afterDelete = await ProjectImporter.read(bytes, '计划.mpp');
       expect(
         afterDelete.tasks.map((task) => task.uid),
         project.tasks.map((task) => task.uid),
+      );
+    },
+    skip: licensedSkip,
+    timeout: const Timeout(Duration(minutes: 15)),
+  );
+
+  test(
+    'consecutive edits accumulate in the draft and discard leaves the original',
+    () async {
+      const name = 'baseline.mpp';
+      final temp = await _tempDirectory();
+      final file = await File('test/fixtures/mpp/$name')
+          .copy('${temp.path}/$name');
+      final original = await file.readAsBytes();
+      final project = await ProjectImporter.read(original, name);
+      final task = project.tasks.firstWhere(
+        (item) => !item.summary && !item.milestone,
+      );
+      final session = await MppEditSession.open(
+        file.path,
+        project,
+        sha256.convert(original).toString(),
+        configuration: licensedConfiguration,
+      );
+      expect(await session.commit(), isNull);
+      final first = await session.save(
+        MppTaskChange(
+          operation: MppTaskOperation.edit,
+          uid: task.uid,
+          name: '第一次修改',
+        ),
+      );
+      await _expectStagedDraft(file, first, original);
+      final second = await session.save(
+        MppTaskChange(
+          operation: MppTaskOperation.edit,
+          uid: task.uid,
+          notes: '第二次修改',
+        ),
+      );
+      await _expectStagedDraft(file, second, original);
+      expect(await file.readAsBytes(), original);
+      final draft = await _draftFile(file).readAsBytes();
+      final draftProject = await ProjectImporter.read(draft, name);
+      final drafted = draftProject.tasks.singleWhere(
+        (item) => item.uid == task.uid,
+      );
+      expect(drafted.name, '第一次修改');
+      expect(drafted.notes, '第二次修改');
+
+      await session.discard();
+      expect(session.hasUnsavedChanges, isFalse);
+      expect(await file.readAsBytes(), original);
+      await _expectFiles(file);
+    },
+    skip: licensedSkip,
+    timeout: const Timeout(Duration(minutes: 15)),
+  );
+
+  test(
+    'quick metadata edits stay in the pending log until commit',
+    () async {
+      const name = 'baseline.mpp';
+      final temp = await _tempDirectory();
+      final file = await File('test/fixtures/mpp/$name')
+          .copy('${temp.path}/$name');
+      final original = await file.readAsBytes();
+      final project = await ProjectImporter.read(original, name);
+      final task = project.tasks.firstWhere(
+        (item) => !item.summary && !item.milestone,
+      );
+      final session = await MppEditSession.open(
+        file.path,
+        project,
+        sha256.convert(original).toString(),
+        configuration: licensedConfiguration,
+      );
+      final preview = await session.applyTask(
+        MppTaskChange(
+          operation: MppTaskOperation.edit,
+          uid: task.uid,
+          backgroundColor: '#fef3c7',
+        ),
+      );
+      expect(
+        preview.project.tasks
+            .singleWhere((t) => t.uid == task.uid)
+            .backgroundColor,
+        '#FEF3C7',
+      );
+      expect(session.hasUnsavedChanges, isTrue);
+      expect(await file.readAsBytes(), original);
+      final pending = File('${_draftFile(file).path}.json');
+      expect(await pending.exists(), isTrue);
+      expect(await _draftFile(file).exists(), isFalse);
+
+      final committed = (await session.commit())!;
+      final bytes = await _expectSavedBytes(file, committed, original);
+      await _expectFiles(file);
+      final reopened = await ProjectImporter.read(bytes, name);
+      expect(
+        reopened.tasks.singleWhere((t) => t.uid == task.uid).backgroundColor,
+        '#FEF3C7',
       );
     },
     skip: licensedSkip,
@@ -382,6 +508,35 @@ Future<Uint8List> _expectSavedBytes(
   expect(result.sizeBytes, bytes.length);
   expect(bytes, isNot(equals(previous)));
   return bytes;
+}
+
+File _draftFile(File file) => File(
+  p.join(file.parent.path, '.${p.basename(file.path)}.projectviewer-draft'),
+);
+
+Future<Uint8List> _expectStagedDraft(
+  File file,
+  MppSaveResult result,
+  Uint8List previous,
+) async {
+  final draft = _draftFile(file);
+  expect(await draft.exists(), isTrue);
+  final names = await file.parent
+      .list(followLinks: false)
+      .map((entry) => p.basename(entry.path))
+      .toList();
+  expect(names, containsAll([p.basename(file.path), p.basename(draft.path)]));
+  expect(
+    names.where(
+      (name) =>
+          name.startsWith('.projectviewer-mpp-') || name.endsWith('.part'),
+    ),
+    isEmpty,
+  );
+  final draftBytes = await draft.readAsBytes();
+  expect(result.sizeBytes, draftBytes.length);
+  expect(draftBytes, isNot(equals(previous)));
+  return draftBytes;
 }
 
 Future<void> _expectFiles(File file, {File? existingBackup}) async {

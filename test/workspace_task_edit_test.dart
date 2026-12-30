@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:project_viewer/models/mpp_task_change.dart';
@@ -58,6 +59,8 @@ Future<void> _pumpWorkspace(
   WidgetTester tester,
   List<ProjectTask> tasks, {
   Future<MppSaveResult> Function(MppTaskChange)? onTaskChange,
+  Future<String?> Function()? onSaveDocument,
+  VoidCallback? onHome,
   String? writeHint,
 }) async {
   tester.view.physicalSize = const Size(1600, 1018);
@@ -65,20 +68,32 @@ Future<void> _pumpWorkspace(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   var project = _project(tasks);
+  var dirty = false;
   await tester.pumpWidget(
     MaterialApp(
       theme: lensTheme(),
       home: StatefulBuilder(
         builder: (context, setState) => WorkspaceScreen(
           project: project,
-          onHome: () {},
+          onHome: onHome ?? () {},
           onPick: () {},
           writeHint: writeHint,
+          hasUnsavedChanges: dirty,
+          onSaveDocument: onTaskChange == null
+              ? null
+              : () async {
+                  final error = await (onSaveDocument ?? () async => null)();
+                  if (error == null) setState(() => dirty = false);
+                  return error;
+                },
           onTaskChange: onTaskChange == null
               ? null
               : (change) async {
                   final result = await onTaskChange(change);
-                  setState(() => project = result.project);
+                  setState(() {
+                    project = result.project;
+                    dirty = true;
+                  });
                   return result;
                 },
         ),
@@ -195,7 +210,8 @@ void main() {
             .hitTestable(),
         findsOneWidget,
       );
-      expect(find.text('任务已新增并保存到原文件。'), findsOneWidget);
+      expect(find.text('任务已新增，请点击顶部“保存”或按 Ctrl+S 写入原文件。'), findsOneWidget);
+      expect(find.text('保存'), findsOneWidget);
 
       await _tap(tester, find.text('任务表'));
       expect(find.byType(TaskTableView), findsOneWidget);
@@ -259,10 +275,9 @@ void main() {
         'name': 'Review final',
       });
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('任务已更新并保存到原文件。'), findsOneWidget);
-      expect(_drawerText('Review final').hitTestable(), findsOneWidget);
-      expect(_drawerText('ID 2').hitTestable(), findsOneWidget);
-      expect(_drawerText('Review peer'), findsNothing);
+      expect(find.text('任务已更新，请点击顶部“保存”或按 Ctrl+S 写入原文件。'), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.text('Review final'), findsOneWidget);
       final table = tester.widget<TaskTableView>(find.byType(TaskTableView));
       expect(table.selectedId, 2);
       expect(table.collapsed, {4});
@@ -272,7 +287,6 @@ void main() {
       expect(find.text('Phase A'), findsOneWidget);
       expect(find.text('Review nested'), findsNothing);
 
-      await _tap(tester, find.byTooltip('关闭任务详情'));
       await _tap(tester, find.text('甘特图'));
       final gantt = tester.widget<GanttView>(find.byType(GanttView));
       expect(gantt.selectedId, 2);
@@ -307,7 +321,9 @@ void main() {
       await _tap(tester, _drawerText('删除任务'));
       expect(
         _inDialog(
-          find.text('确定删除「${removed.name}」？\n\n保存将替换原 MPP 文件，不会自动创建备份。'),
+          find.text(
+            '确定删除「${removed.name}」？\n\n删除将先写入临时文件，点击顶部“保存”后才会替换原 MPP 文件。',
+          ),
         ),
         findsOneWidget,
       );
@@ -317,17 +333,17 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       expect(_drawerText(removed.name).hitTestable(), findsOneWidget);
       await _tap(tester, _drawerText('删除任务'));
-      await _tap(tester, _inDialog(find.text('删除并保存')));
+      await _tap(tester, _inDialog(find.text('删除')));
 
       const command = {'operation': 'delete', 'uid': 220};
       expect(changes.single.toJson(), command);
       expect(_inDialog(find.text(failure)).hitTestable(), findsOneWidget);
       expect(_drawerText(removed.name), findsOneWidget);
-      await _tap(tester, _inDialog(find.text('删除并保存')));
+      await _tap(tester, _inDialog(find.text('删除')));
 
       expect(changes.map((change) => change.toJson()), [command, command]);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('任务已删除并保存到原文件。'), findsOneWidget);
+      expect(find.text('任务已删除，请点击顶部“保存”或按 Ctrl+S 写入原文件。'), findsOneWidget);
       expect(find.byType(Drawer), findsNothing);
       expect(find.text(removed.name), findsNothing);
       expect(find.text(kept.name), findsOneWidget);
@@ -350,7 +366,7 @@ void main() {
       );
       await _tap(tester, find.text(only.name));
       await _tap(tester, _drawerText('删除任务'));
-      await _tap(tester, _inDialog(find.text('删除并保存')));
+      await _tap(tester, _inDialog(find.text('删除')));
 
       expect(changes.single.toJson(), {'operation': 'delete', 'uid': 707});
       expect(find.byType(Drawer), findsNothing);
@@ -391,6 +407,61 @@ void main() {
     expect(_drawerText(hint), findsOneWidget);
     expect(_drawerText('编辑任务'), findsNothing);
     expect(_drawerText('删除任务'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('保存按钮仅在存在变更时显示，点击后写入原文件并隐藏', (tester) async {
+    final task = _task(1, 909, '待修改任务');
+    var saves = 0;
+    await _pumpWorkspace(
+      tester,
+      [task],
+      onTaskChange: (change) async => _result([_task(1, 909, '已修改任务')]),
+      onSaveDocument: () async {
+        saves++;
+        return null;
+      },
+    );
+    expect(find.text('保存'), findsNothing);
+    await _tap(tester, find.text(task.name));
+    await _tap(tester, _drawerText('编辑任务'));
+    await tester.enterText(_field(TaskColumn.name), '已修改任务');
+    await _tap(tester, _inDialog(find.text('保存')));
+
+    expect(saves, 0);
+    expect(find.byType(Drawer), findsNothing);
+    expect(find.text('保存'), findsOneWidget);
+    await _tap(tester, find.text('保存'));
+    expect(saves, 1);
+    expect(find.text('保存'), findsNothing);
+    expect(find.text('已保存到原文件。'), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+S 触发保存', (tester) async {
+    final task = _task(1, 919, '快捷键任务');
+    var saves = 0;
+    await _pumpWorkspace(
+      tester,
+      [task],
+      onTaskChange: (change) async => _result([_task(1, 919, '已改名')]),
+      onSaveDocument: () async {
+        saves++;
+        return null;
+      },
+    );
+    expect(find.text('保存'), findsNothing);
+    await _tap(tester, find.text(task.name));
+    await _tap(tester, _drawerText('编辑任务'));
+    await tester.enterText(_field(TaskColumn.name), '已改名');
+    await _tap(tester, _inDialog(find.text('保存')));
+    expect(find.text('保存'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(saves, 1);
+    expect(find.text('保存'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

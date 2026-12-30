@@ -186,7 +186,7 @@ void main() {
     await tester.tap(find.text('删除 2 项'));
     await tester.pumpAndSettle();
     expect(find.textContaining('解除'), findsNothing);
-    await tester.tap(find.text('删除并保存'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(changes.last.operation, MppResourceOperation.delete);
     expect(changes.last.uids.toSet(), {1, 2});

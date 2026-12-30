@@ -11,6 +11,7 @@ import '../models/project.dart';
 import 'mpp_bridge_io.dart';
 import 'mpp_edit_session.dart';
 import 'mpp_writer_settings.dart';
+import 'project_edit_preview.dart';
 import 'project_importer.dart';
 
 const _commitNoBackupCommand = 'commit-no-backup';
@@ -46,7 +47,7 @@ Future<MppEditSession> openMppForEdit(
     return _LocalMppEditSession(
       source,
       await source.resolveSymbolicLinks(),
-      project.name,
+      project,
       sha256,
       runtime,
       writer,
@@ -86,39 +87,179 @@ class _LocalMppEditSession extends MppEditSession {
   _LocalMppEditSession(
     this.source,
     this.resolvedPath,
-    this.name,
-    this._sha256,
+    Project project,
+    this._originalSha,
     this.runtime,
     this._configuration,
-  );
+  ) : _committedProject = project,
+      _currentProject = project;
 
   final File source;
-  final String resolvedPath, name;
+  final String resolvedPath;
   final LocalMppRuntime runtime;
   final MppWriterConfiguration _configuration;
-  String _sha256;
+  String _originalSha;
+  String? _draftSha;
+  Project? _draftProject;
+  Project _committedProject, _currentProject;
+  int? _draftSize;
+  final List<Map<String, Object>> _pendingChanges = [];
   bool _saving = false, _needsReopen = false;
 
-  @override
-  Future<MppSaveResult> save(MppTaskChange change) =>
-      _saveJson(change.toJson());
+  String get name => _currentProject.name;
+
+  File get _draftFile => File(
+    p.join(
+      source.parent.path,
+      '.${p.basename(source.path)}.projectviewer-draft',
+    ),
+  );
+
+  File get _pendingFile => File('${_draftFile.path}.json');
 
   @override
-  Future<MppSaveResult> saveResource(MppResourceChange change) =>
-      _saveJson(change.toJson());
+  bool get hasUnsavedChanges => _pendingChanges.isNotEmpty || _draftSha != null;
 
-  Future<MppSaveResult> _saveJson(Map<String, Object> change) async {
+  @override
+  Future<MppSaveResult> applyTask(MppTaskChange change) async {
+    if (_needsReopen) throw _unconfirmedSave;
+    if (_saving) throw const MppWriteException('正在保存，请稍候。');
+    final Project? preview;
+    try {
+      preview = applyTaskChangePreview(_currentProject, change);
+    } on ProjectEditPreviewException catch (error) {
+      throw MppWriteException(error.message);
+    }
+    if (preview != null) {
+      _saving = true;
+      try {
+        _pendingChanges.add(change.toJson());
+        try {
+          await _persistPending();
+        } catch (_) {
+          _pendingChanges.removeLast();
+          rethrow;
+        }
+        _currentProject = preview;
+        final size = _draftSize ?? await source.length();
+        return MppSaveResult(project: preview, sizeBytes: size);
+      } on FileSystemException {
+        throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
+      } finally {
+        _saving = false;
+      }
+    }
+    await _flushPending();
+    return _stageNative(change.toJson());
+  }
+
+  @override
+  Future<MppSaveResult> applyResource(MppResourceChange change) async {
+    if (_needsReopen) throw _unconfirmedSave;
+    await _flushPending();
+    return _stageNative(change.toJson());
+  }
+
+  @override
+  Future<MppSaveResult> save(MppTaskChange change) async {
+    if (_needsReopen) throw _unconfirmedSave;
+    await _flushPending();
+    return _stageNative(change.toJson());
+  }
+
+  @override
+  Future<MppSaveResult> saveResource(MppResourceChange change) async {
+    if (_needsReopen) throw _unconfirmedSave;
+    await _flushPending();
+    return _stageNative(change.toJson());
+  }
+
+  Future<void> _persistPending() async {
+    final pending = _pendingFile;
+    final part = File('${pending.path}.part');
+    if (_pendingChanges.isEmpty) {
+      for (final file in [pending, part]) {
+        if (await file.exists()) await file.delete();
+      }
+      return;
+    }
+    try {
+      await part.writeAsString(jsonEncode(_pendingChanges), flush: true);
+      try {
+        await part.rename(pending.path);
+      } on FileSystemException {
+        if (await pending.exists()) await pending.delete();
+        await part.rename(pending.path);
+      }
+    } on FileSystemException {
+      try {
+        if (await part.exists()) await part.delete();
+      } on FileSystemException {
+        // Best-effort cleanup of the unfinished pending log.
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _flushPending() async {
+    if (_pendingChanges.isEmpty) return;
+    if (_needsReopen) throw _unconfirmedSave;
+    // Collapse repeated edits to the same task so a batch of field/color
+    // changes only rewrites and verifies the MPP once per task.
+    final merged = <Map<String, Object>>[];
+    final byUid = <int, Map<String, Object>>{};
+    for (final change in _pendingChanges) {
+      final uid = change['uid'];
+      if (uid is! int) {
+        merged.add(change);
+        continue;
+      }
+      final existing = byUid[uid];
+      if (existing == null) {
+        final copy = Map<String, Object>.of(change);
+        byUid[uid] = copy;
+        merged.add(copy);
+      } else {
+        for (final entry in change.entries) {
+          if (entry.key == 'operation' || entry.key == 'uid') continue;
+          existing[entry.key] = entry.value;
+        }
+      }
+    }
+    _pendingChanges
+      ..clear()
+      ..addAll(merged);
+    try {
+      await _persistPending();
+    } on FileSystemException {
+      throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
+    }
+    while (_pendingChanges.isNotEmpty) {
+      await _stageNative(_pendingChanges.first);
+      _pendingChanges.removeAt(0);
+      try {
+        await _persistPending();
+      } on FileSystemException {
+        throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
+      }
+    }
+  }
+
+  Future<void> _checkSource() async {
+    if (await FileSystemEntity.type(source.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        await source.resolveSymbolicLinks() != resolvedPath) {
+      throw const MppWriteException('原文件已移动或替换，请重新打开项目。');
+    }
+  }
+
+  Future<MppSaveResult> _stageNative(Map<String, Object> change) async {
     if (_needsReopen) throw _unconfirmedSave;
     if (_saving) throw const MppWriteException('正在保存，请稍候。');
     _saving = true;
-    var committing = false;
     Directory? work;
     try {
-      if (await FileSystemEntity.type(source.path, followLinks: false) !=
-              FileSystemEntityType.file ||
-          await source.resolveSymbolicLinks() != resolvedPath) {
-        throw const MppWriteException('原文件已移动或替换，请重新打开项目。');
-      }
+      await _checkSource();
       // Same volume as the original. The native helper restricts temporary
       // access before any project data is copied into the directory.
       final workspace = _responsePath(
@@ -135,7 +276,21 @@ class _LocalMppEditSession extends MppEditSession {
       final staged = File(p.join(work.path, 'staged.mpp'));
       final request = File(p.join(work.path, 'change.json'));
       final response = File(p.join(work.path, 'project.json'));
-      if (await _snapshotAndFingerprint(source, snapshot) != _sha256) {
+      final draft = _draftFile;
+      final draftSha = _draftSha;
+      if (draftSha != null) {
+        // Edits are cumulative against the cached draft, but the original
+        // must still match the last committed revision.
+        if (await _fingerprint(source) != _originalSha) {
+          throw const MppWriteException('原文件已在外部修改，未覆盖。请重新打开项目后再编辑。');
+        }
+        if (await FileSystemEntity.type(draft.path, followLinks: false) !=
+                FileSystemEntityType.file ||
+            await _snapshotAndFingerprint(draft, snapshot) != draftSha) {
+          throw const MppWriteException('临时文件已丢失或损坏，请重新打开项目。');
+        }
+      } else if (await _snapshotAndFingerprint(source, snapshot) !=
+          _originalSha) {
         throw const MppWriteException('原文件已在外部修改，未覆盖。请重新打开项目后再编辑。');
       }
       await request.writeAsString(jsonEncode(change), flush: true);
@@ -158,18 +313,92 @@ class _LocalMppEditSession extends MppEditSession {
         await response.readAsString(),
         name,
       ));
-      if (await source.resolveSymbolicLinks() != resolvedPath) {
-        throw const MppWriteException('原文件已移动或替换，请重新打开项目。');
+      // Keep the verified result as the draft beside the document. The real
+      // file is only replaced later by commit().
+      await _installDraft(staged, draft);
+      _draftSha = stagedDigest;
+      _draftProject = updated;
+      _draftSize = size;
+      _currentProject = updated;
+      return MppSaveResult(project: updated, sizeBytes: size);
+    } on ProjectImportException catch (error) {
+      throw MppWriteException(error.message);
+    } on MppWriteException catch (error) {
+      if (identical(error, _unconfirmedSave)) _needsReopen = true;
+      rethrow;
+    } on FormatException {
+      throw const MppWriteException('无法验证写入结果，未覆盖原文件。');
+    } on FileSystemException {
+      throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
+    } finally {
+      try {
+        await work?.delete(recursive: true);
+      } on FileSystemException {
+        // Cleanup failure must not turn a staged edit into a failure.
+      } finally {
+        _saving = false;
       }
+    }
+  }
+
+  Future<void> _installDraft(File staged, File draft) async {
+    final pending = File('${draft.path}.part');
+    try {
+      if (await FileSystemEntity.type(pending.path, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        await pending.delete();
+      }
+      await staged.copy(pending.path);
+      try {
+        await pending.rename(draft.path);
+      } on FileSystemException {
+        if (await draft.exists()) await draft.delete();
+        await pending.rename(draft.path);
+      }
+    } on FileSystemException {
+      try {
+        if (await pending.exists()) await pending.delete();
+      } on FileSystemException {
+        // Best-effort cleanup of the unfinished draft.
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<MppSaveResult?> commit() async {
+    if (_needsReopen) throw _unconfirmedSave;
+    if (_saving) throw const MppWriteException('正在保存，请稍候。');
+    await _flushPending();
+    return _commitDraft();
+  }
+
+  Future<MppSaveResult?> _commitDraft() async {
+    if (_needsReopen) throw _unconfirmedSave;
+    final draftSha = _draftSha;
+    if (draftSha == null) return null;
+    if (_saving) throw const MppWriteException('正在保存，请稍候。');
+    _saving = true;
+    var committing = false;
+    try {
+      await _checkSource();
+      final draft = _draftFile;
+      if (await FileSystemEntity.type(draft.path, followLinks: false) !=
+              FileSystemEntityType.file ||
+          await _fingerprint(draft) != draftSha) {
+        throw const MppWriteException('临时文件已丢失或损坏，请重新打开项目。');
+      }
+      final project = _draftProject!;
+      final size = _draftSize!;
       // Validate the exact bytes to be committed again while holding the file lock.
       committing = true;
       // Use a distinct command so an old component cannot create a backup on save.
       final committed = await _run(runtime, 'MppFileCommit', [
         _commitNoBackupCommand,
         source.path,
-        staged.path,
-        _sha256,
-        stagedDigest,
+        draft.path,
+        _originalSha,
+        draftSha,
       ]);
       if (_response(committed)['committed'] != true) {
         throw const FormatException();
@@ -179,14 +408,19 @@ class _LocalMppEditSession extends MppEditSession {
         if (await FileSystemEntity.type(source.path, followLinks: false) !=
                 FileSystemEntityType.file ||
             await source.resolveSymbolicLinks() != resolvedPath ||
-            await _fingerprint(source) != stagedDigest) {
+            await _fingerprint(source) != draftSha) {
           throw _unconfirmedSave;
         }
       } on MppWriteException {
         throw _unconfirmedSave;
       }
-      _sha256 = stagedDigest;
-      return MppSaveResult(project: updated, sizeBytes: size);
+      _originalSha = draftSha;
+      _draftSha = null;
+      _draftProject = null;
+      _draftSize = null;
+      _committedProject = project;
+      _currentProject = project;
+      return MppSaveResult(project: project, sizeBytes: size);
     } on ProjectImportException catch (error) {
       if (committing) {
         _needsReopen = true;
@@ -209,12 +443,29 @@ class _LocalMppEditSession extends MppEditSession {
       }
       throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
     } finally {
+      _saving = false;
+    }
+  }
+
+  @override
+  Future<void> discard() async {
+    final draft = _draftFile;
+    final pending = _pendingFile;
+    _pendingChanges.clear();
+    _draftSha = null;
+    _draftProject = null;
+    _draftSize = null;
+    _currentProject = _committedProject;
+    for (final file in [
+      draft,
+      File('${draft.path}.part'),
+      pending,
+      File('${pending.path}.part'),
+    ]) {
       try {
-        await work?.delete(recursive: true);
+        if (await file.exists()) await file.delete();
       } on FileSystemException {
-        // Cleanup failure must not turn a committed save into a failure.
-      } finally {
-        _saving = false;
+        // Closing the document should not fail because cleanup did not finish.
       }
     }
   }

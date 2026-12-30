@@ -161,7 +161,7 @@ void main() {
       },
       onClose: (value) => result = value,
     );
-    expect(find.text('保存将替换原 MPP 文件「施工.mpp」，不会自动创建备份。'), findsOneWidget);
+    expect(find.text('修改将缓存到文档旁的临时文件，点击顶栏“保存”后才会替换「施工.mpp」。'), findsOneWidget);
     expect(_value(tester, '完成百分比'), '0');
     final defaultStart = DateTime.parse(_value(tester, '开始日期'));
     final defaultFinish = DateTime.parse(_value(tester, '完成日期'));
@@ -210,7 +210,7 @@ void main() {
         return null;
       },
     );
-    expect(find.text('保存将替换原 MPP 文件「施工.mpp」，不会自动创建备份。'), findsOneWidget);
+    expect(find.text('修改将缓存到文档旁的临时文件，点击顶栏“保存”后才会替换「施工.mpp」。'), findsOneWidget);
     expect(_value(tester, '备注'), ' 原备注 ');
     await _enter(tester, '完成百分比', '033');
     await _save(tester);

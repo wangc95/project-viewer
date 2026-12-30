@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mpp_resource_change.dart';
@@ -205,6 +206,9 @@ class WorkspaceScreen extends StatefulWidget {
     this.onCycleTheme,
     this.onTaskChange,
     this.onResourceChange,
+    this.onSaveDocument,
+    this.onCloseWindow,
+    this.hasUnsavedChanges = false,
     this.onTaskDialogChanged,
     this.writeHint,
     this.opening = false,
@@ -216,6 +220,9 @@ class WorkspaceScreen extends StatefulWidget {
   final VoidCallback? onCycleTheme;
   final Future<MppSaveResult> Function(MppTaskChange)? onTaskChange;
   final Future<MppSaveResult> Function(MppResourceChange)? onResourceChange;
+  final Future<String?> Function()? onSaveDocument;
+  final VoidCallback? onCloseWindow;
+  final bool hasUnsavedChanges;
   final ValueChanged<bool>? onTaskDialogChanged;
   final String? writeHint;
   @override
@@ -245,6 +252,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   double zoom = 1;
   ProjectTask? selected;
   bool _taskDialogOpen = false;
+  bool _savingDocument = false;
 
   String get _readOnlyReason => widget.writeHint ?? '此项目仅供查看，原文件不会修改。';
 
@@ -378,6 +386,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       },
     );
     if (saved == true && mounted) {
+      scaffoldKey.currentState?.closeEndDrawer();
       _showSaved(task == null ? '任务已新增' : '任务已更新');
     }
   });
@@ -397,7 +406,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         }
       },
     );
-    if (saved == true && mounted) _showSaved('任务颜色已更新');
+    if (saved == true && mounted) {
+      scaffoldKey.currentState?.closeEndDrawer();
+      _showSaved('任务颜色已更新');
+    }
   });
 
   String? _deleteBlocked(ProjectTask task) {
@@ -430,7 +442,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               children: [
                 Text(
                   '确定删除「${task.name}」？\n\n'
-                  '保存将替换原 MPP 文件，不会自动创建备份。',
+                  '删除将先写入临时文件，点击顶部“保存”后才会替换原 MPP 文件。',
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 12),
@@ -448,7 +460,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 onPressed: saving ? null : () => Navigator.pop(dialogContext),
               ),
               LensButton(
-                saving ? '正在保存…' : '删除并保存',
+                saving ? '正在删除…' : '删除',
                 color: colors.red,
                 onPressed: saving
                     ? null
@@ -489,82 +501,122 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   });
 
   void _showSaved(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$message，请点击顶部“保存”或按 Ctrl+S 写入原文件。')),
+    );
+  }
+
+  Future<void> _saveDocument() async {
+    final save = widget.onSaveDocument;
+    if (save == null ||
+        !widget.hasUnsavedChanges ||
+        _savingDocument ||
+        _taskDialogOpen ||
+        widget.opening) {
+      return;
+    }
+    setState(() => _savingDocument = true);
+    String? error;
+    try {
+      error = await save();
+    } catch (_) {
+      error = '无法确认保存结果，请重新打开原文件检查。';
+    }
+    if (!mounted) return;
+    setState(() => _savingDocument = false);
+    if (error != null) {
+      showInformation(context, '保存失败', error);
+      return;
+    }
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$message并保存到原文件。')));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('已保存到原文件。')));
   }
 
   @override
   Widget build(BuildContext context) {
     final tasks = visibleTasks;
-    return Scaffold(
-      key: scaffoldKey,
-      endDrawer: selected == null ? null : _details(selected!),
-      body: Column(
-        children: [
-          _applicationBar(),
-          _viewTabs(),
-          if (view != ProjectView.resource) _toolbar(),
-          if (view == ProjectView.gantt) _projectNotice(),
-          Expanded(
-            child: view == ProjectView.resource
-                ? ResourceView(
-                    key: resourceViewKey,
-                    project: widget.project,
-                    onSelectTask: select,
-                    onResourceChange: widget.onResourceChange == null
-                        ? null
-                        : (change) async {
-                            await widget.onResourceChange!(change);
-                          },
-                  )
-                : view == ProjectView.gantt
-                ? GanttView(
-                    project: widget.project,
-                    tasks: tasks,
-                    collapsed: collapsed,
-                    onToggle: toggle,
-                    onSelect: select,
-                    selectedId: selected?.id,
-                    critical: critical,
-                    baseline: baseline,
-                    zoom: zoom,
-                    showResources: showResources,
-                    columnWidths: columnWidths[ProjectView.gantt]!,
-                    columnFilters: columnFilters,
-                    onColumnFilterChanged: changeColumnFilter,
-                    onColumnWidthChanged: (column, width) =>
-                        changeColumnWidth(ProjectView.gantt, column, width),
-                    resourceOptions: resourceOptions,
-                    resourceFilter: resourceFilter,
-                    onResourceFilterChanged: (value) =>
-                        setState(() => resourceFilter = value),
-                  )
-                : TaskTableView(
-                    tasks: tasks,
-                    isEmptyProject: widget.project.tasks.isEmpty,
-                    collapsed: collapsed,
-                    onToggle: toggle,
-                    onSelect: select,
-                    selectedId: selected?.id,
-                    dense: dense,
-                    showResources: showResources,
-                    columnWidths: columnWidths[ProjectView.table]!,
-                    columnFilters: columnFilters,
-                    onColumnFilterChanged: changeColumnFilter,
-                    onColumnWidthChanged: (column, width) =>
-                        changeColumnWidth(ProjectView.table, column, width),
-                    resourceOptions: resourceOptions,
-                    resourceFilter: resourceFilter,
-                    onResourceFilterChanged: (value) =>
-                        setState(() => resourceFilter = value),
-                    showNotes: showNotes,
-                    onEditColor: widget.onTaskChange != null && !widget.opening
-                        ? _editTaskColor
-                        : null,
-                  ),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+            _saveDocument,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true):
+            _saveDocument,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          key: scaffoldKey,
+          endDrawer: selected == null ? null : _details(selected!),
+          body: Column(
+            children: [
+              _applicationBar(),
+              _viewTabs(),
+              if (view != ProjectView.resource) _toolbar(),
+              if (view == ProjectView.gantt) _projectNotice(),
+              Expanded(
+                child: view == ProjectView.resource
+                    ? ResourceView(
+                        key: resourceViewKey,
+                        project: widget.project,
+                        onSelectTask: select,
+                        onResourceChange: widget.onResourceChange == null
+                            ? null
+                            : (change) async {
+                                await widget.onResourceChange!(change);
+                              },
+                      )
+                    : view == ProjectView.gantt
+                    ? GanttView(
+                        project: widget.project,
+                        tasks: tasks,
+                        collapsed: collapsed,
+                        onToggle: toggle,
+                        onSelect: select,
+                        selectedId: selected?.id,
+                        critical: critical,
+                        baseline: baseline,
+                        zoom: zoom,
+                        showResources: showResources,
+                        columnWidths: columnWidths[ProjectView.gantt]!,
+                        columnFilters: columnFilters,
+                        onColumnFilterChanged: changeColumnFilter,
+                        onColumnWidthChanged: (column, width) =>
+                            changeColumnWidth(ProjectView.gantt, column, width),
+                        resourceOptions: resourceOptions,
+                        resourceFilter: resourceFilter,
+                        onResourceFilterChanged: (value) =>
+                            setState(() => resourceFilter = value),
+                      )
+                    : TaskTableView(
+                        tasks: tasks,
+                        isEmptyProject: widget.project.tasks.isEmpty,
+                        collapsed: collapsed,
+                        onToggle: toggle,
+                        onSelect: select,
+                        selectedId: selected?.id,
+                        dense: dense,
+                        showResources: showResources,
+                        columnWidths: columnWidths[ProjectView.table]!,
+                        columnFilters: columnFilters,
+                        onColumnFilterChanged: changeColumnFilter,
+                        onColumnWidthChanged: (column, width) =>
+                            changeColumnWidth(ProjectView.table, column, width),
+                        resourceOptions: resourceOptions,
+                        resourceFilter: resourceFilter,
+                        onResourceFilterChanged: (value) =>
+                            setState(() => resourceFilter = value),
+                        showNotes: showNotes,
+                        onEditColor:
+                            widget.onTaskChange != null && !widget.opening
+                            ? _editTaskColor
+                            : null,
+                      ),
+              ),
+              if (view != ProjectView.resource) _statusBar(tasks),
+            ],
           ),
-          if (view != ProjectView.resource) _statusBar(tasks),
-        ],
+        ),
       ),
     );
   }
@@ -585,6 +637,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             const SizedBox(width: 16),
             Container(width: 1, height: 24, color: colors.border),
             const SizedBox(width: 16),
+            if (widget.hasUnsavedChanges && widget.onSaveDocument != null) ...[
+              Tooltip(
+                message: '保存到原文件 (Ctrl+S)',
+                child: LensButton(
+                  _savingDocument ? '保存中…' : '保存',
+                  icon: Icons.save_outlined,
+                  primary: true,
+                  onPressed: _savingDocument ? null : _saveDocument,
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
             Icon(Icons.description_outlined, size: 18, color: colors.primary),
             const SizedBox(width: 8),
             Expanded(
@@ -604,7 +668,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             Tooltip(
               message: widget.onTaskChange == null
                   ? _readOnlyReason
-                  : '保存将替换原 MPP 文件，不会自动创建备份。',
+                  : '修改先缓存到临时文件，点击“保存”或按 Ctrl+S 才会写入原 MPP 文件。',
               child: LensBadge(
                 widget.onTaskChange == null ? '只读' : '可编辑',
                 color: colors.text,
@@ -652,7 +716,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             ),
             if (widget.showWindowControls) ...[
               const SizedBox(width: 8),
-              const WindowControls(),
+              WindowControls(onClose: widget.onCloseWindow),
             ],
           ],
         ),
@@ -1038,7 +1102,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '${editable ? '保存将替换原 MPP，不会自动备份。' : '当前以只读模式查看。'}'
+              '${editable ? '编辑先缓存到临时文件，点击“保存”或按 Ctrl+S 才会替换原 MPP。' : '当前以只读模式查看。'}'
               '关键路径共 ${_visibility.criticalCount} 个任务。',
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: colors.warningText),
@@ -1049,7 +1113,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               context,
               editable ? 'MPP 原文件保存' : '只读模式',
               editable
-                  ? '新增、编辑和删除任务时，只有确认保存才会替换原 MPP 文件，不会自动创建备份。'
+                  ? '新增、编辑和删除任务时，修改先缓存到文档旁的临时文件；点击顶部“保存”或按 Ctrl+S 才会替换原 MPP 文件，不会自动创建备份。'
                   : _readOnlyReason,
             ),
             child: Text(
@@ -1281,7 +1345,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 runSpacing: 8,
                 children: [
                   Tooltip(
-                    message: _deleteBlocked(task) ?? '删除任务并保存到原文件',
+                    message: _deleteBlocked(task) ?? '删除任务',
                     child: LensButton(
                       '删除任务',
                       icon: Icons.delete_outline_rounded,

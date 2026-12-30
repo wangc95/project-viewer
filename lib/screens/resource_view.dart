@@ -874,7 +874,7 @@ class ResourceViewState extends State<ResourceView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '${change.operation == MppResourceOperation.add ? '资源已新增' : '资源已更新'}并保存到原文件。',
+              '${change.operation == MppResourceOperation.add ? '资源已新增' : '资源已更新'}，请点击顶部“保存”或按 Ctrl+S 写入原文件。',
             ),
           ),
         );
@@ -885,7 +885,9 @@ class ResourceViewState extends State<ResourceView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              error is MppWriteException ? error.message : '保存资源失败，请重新打开项目检查。',
+              error is MppWriteException
+                  ? error.message
+                  : '无法缓存资源修改，请重新打开项目检查。',
             ),
           ),
         );
@@ -926,12 +928,12 @@ class ResourceViewState extends State<ResourceView> {
         content: Text(
           '确定删除「${names.join('、')}」？'
           '${taskNames.isEmpty ? '' : '\n\n这会同时解除以下任务中的资源分配：${taskNames.join('、')}。'}'
-          '\n\n保存将替换原 MPP 文件，不会自动创建备份。',
+          '\n\n删除将先写入临时文件，点击顶部“保存”后才会替换原 MPP 文件。',
         ),
         actions: [
           LensButton('取消', onPressed: () => Navigator.pop(context, false)),
           LensButton(
-            '删除并保存',
+            '删除',
             color: LensColors.of(context).red,
             onPressed: () => Navigator.pop(context, true),
           ),
@@ -949,8 +951,9 @@ class ResourceViewState extends State<ResourceView> {
           resourceMutationBusy = false;
           selectedResourceUids.clear();
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('资源已删除并保存到原文件。')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('资源已删除，请点击顶部“保存”或按 Ctrl+S 写入原文件。')),
+        );
       }
     } catch (error) {
       if (mounted) {
@@ -958,7 +961,9 @@ class ResourceViewState extends State<ResourceView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              error is MppWriteException ? error.message : '删除资源失败，请重新打开项目检查。',
+              error is MppWriteException
+                  ? error.message
+                  : '无法缓存资源删除，请重新打开项目检查。',
             ),
           ),
         );

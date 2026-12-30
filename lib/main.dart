@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -14,6 +15,7 @@ import 'services/local_file_picker.dart';
 import 'services/mpp_edit_session.dart';
 import 'services/mpp_writer_settings.dart';
 import 'services/project_importer.dart';
+import 'services/theme_settings.dart';
 import 'services/recent_documents.dart';
 import 'services/recent_file_stub.dart'
     if (dart.library.io) 'services/recent_file_io.dart'
@@ -22,6 +24,7 @@ import 'screens/welcome_screen.dart';
 import 'screens/workspace_screen.dart';
 import 'widgets/design_system.dart';
 import 'widgets/mpp_writer_settings_dialog.dart';
+import 'widgets/unsaved_changes_dialog.dart';
 import 'widgets/update_prompt_dialog.dart';
 import 'widgets/window_controls.dart';
 
@@ -44,19 +47,38 @@ class ProjectViewerApp extends StatefulWidget {
 
 class _ProjectViewerAppState extends State<ProjectViewerApp> {
   ThemeMode themeMode = ThemeMode.system;
+  bool _themeTouched = false;
+  Future<void> _pendingThemeSave = Future<void>.value();
   late final _lightTheme = lensTheme(includeProjectFonts: false);
   late final _darkTheme = lensTheme(
     includeProjectFonts: false,
     brightness: Brightness.dark,
   );
 
-  void cycleTheme() => setState(() {
-    themeMode = switch (themeMode) {
-      ThemeMode.light => ThemeMode.dark,
-      ThemeMode.dark => ThemeMode.system,
-      ThemeMode.system => ThemeMode.light,
-    };
-  });
+  @override
+  void initState() {
+    super.initState();
+    _loadTheme();
+  }
+
+  Future<void> _loadTheme() async {
+    final saved = await ThemeSettings.load();
+    if (!mounted || _themeTouched || saved == themeMode) return;
+    setState(() => themeMode = saved);
+  }
+
+  void cycleTheme() {
+    _themeTouched = true;
+    setState(() {
+      themeMode = switch (themeMode) {
+        ThemeMode.light => ThemeMode.dark,
+        ThemeMode.dark => ThemeMode.system,
+        ThemeMode.system => ThemeMode.light,
+      };
+    });
+    final mode = themeMode;
+    _pendingThemeSave = _pendingThemeSave.then((_) => ThemeSettings.save(mode));
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -93,13 +115,14 @@ class ProjectHome extends StatefulWidget {
   State<ProjectHome> createState() => _ProjectHomeState();
 }
 
-class _ProjectHomeState extends State<ProjectHome> {
+class _ProjectHomeState extends State<ProjectHome> with WidgetsBindingObserver {
   Project? project;
   Object? _documentId;
   String? _sourcePath, _writeHint;
   MppEditSession? _editSession;
   Completer<void>? _projectModalClosed;
-  bool _savingTask = false;
+  bool _savingTask = false, _savingDocument = false;
+  bool _hasUnsavedChanges = false;
   bool busy = false;
   List<RecentDocument> recentDocuments = const [];
   final _desktopFiles = DesktopFiles();
@@ -112,6 +135,7 @@ class _ProjectHomeState extends State<ProjectHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _updates = widget.updateController ?? UpdateController();
     // History and file I/O should not compete with the welcome page's first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -198,9 +222,16 @@ class _ProjectHomeState extends State<ProjectHome> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.updateController == null) _updates.dispose();
     _desktopFiles.dispose();
     super.dispose();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (!await _confirmCloseDocument()) return AppExitResponse.cancel;
+    return AppExitResponse.exit;
   }
 
   Future<void> _listenForFiles() async {
@@ -410,6 +441,10 @@ class _ProjectHomeState extends State<ProjectHome> {
     String? sourcePath,
     Uint8List? bytes,
   }) async {
+    if (project != null && !await _confirmCloseDocument()) return;
+    if (!mounted) return;
+    await _editSession?.discard();
+    if (!mounted) return;
     final documentId = Object();
     final hasPath = sourcePath != null && sourcePath.isNotEmpty;
     final initialHint = isMpp
@@ -421,6 +456,8 @@ class _ProjectHomeState extends State<ProjectHome> {
       _sourcePath = sourcePath;
       _editSession = null;
       _writeHint = initialHint;
+      _hasUnsavedChanges = false;
+      _savingDocument = false;
     });
     if (hasPath && !parsed.isDemo) {
       await _recordRecent(sourcePath, parsed, sizeBytes);
@@ -535,25 +572,31 @@ class _ProjectHomeState extends State<ProjectHome> {
   }
 
   Future<MppSaveResult> _saveTask(MppTaskChange change) =>
-      _saveMutation(() => _editSession!.save(change));
+      _saveMutation(() => _editSession!.applyTask(change));
 
   Future<MppSaveResult> _saveResource(MppResourceChange change) =>
-      _saveMutation(() => _editSession!.saveResource(change));
+      _saveMutation(() => _editSession!.applyResource(change));
 
   Future<MppSaveResult> _saveMutation(
     Future<MppSaveResult> Function() save,
   ) async {
     final session = _editSession;
     final path = _sourcePath;
-    if (session == null || path == null || busy || _savingTask) {
+    if (session == null ||
+        path == null ||
+        busy ||
+        _savingTask ||
+        _savingDocument) {
       throw const MppWriteException('当前项目不能保存修改。');
     }
     _savingTask = true;
     try {
       final result = await save();
       if (mounted) {
-        setState(() => project = result.project);
-        await _recordRecent(path, result.project, result.sizeBytes);
+        setState(() {
+          project = result.project;
+          _hasUnsavedChanges = true;
+        });
       }
       return result;
     } finally {
@@ -561,15 +604,97 @@ class _ProjectHomeState extends State<ProjectHome> {
     }
   }
 
-  void _home() {
+  Future<String?> _commitDocument() async {
+    final session = _editSession;
+    final path = _sourcePath;
+    if (session == null || path == null) return '当前项目不能保存修改。';
+    if (_savingTask || _savingDocument) return '正在保存，请稍候。';
+    if (!_hasUnsavedChanges) return null;
+    setState(() => _savingDocument = true);
+    try {
+      final result = await session.commit();
+      if (!mounted) return null;
+      setState(() {
+        if (result != null) project = result.project;
+        _hasUnsavedChanges = false;
+      });
+      if (result != null) {
+        await _recordRecent(path, result.project, result.sizeBytes);
+      }
+      return null;
+    } on MppWriteException catch (error) {
+      return error.message;
+    } catch (_) {
+      return '无法确认保存结果。请重新打开原文件检查；请勿直接重试。';
+    } finally {
+      if (mounted) {
+        setState(() => _savingDocument = false);
+      } else {
+        _savingDocument = false;
+      }
+    }
+  }
+
+  Future<void> _discardDraft() async {
+    await _editSession?.discard();
+    _hasUnsavedChanges = false;
+    if (mounted) setState(() {});
+  }
+
+  Future<bool> _confirmCloseDocument() async {
+    final editing = _editSession;
+    if (!_hasUnsavedChanges || editing == null) return true;
+    if (_projectModalClosed != null) return false;
+    final name = project?.name ?? '';
+    _onProjectModalChanged(true);
+    try {
+      final result = await showUnsavedChangesDialog(
+        context: context,
+        name: name,
+        onSave: _commitDocument,
+      );
+      if (!mounted) return false;
+      switch (result?.choice) {
+        case UnsavedChangesChoice.save:
+          if (result?.error != null) {
+            if (mounted) showInformation(context, '保存失败', result!.error!);
+            return false;
+          }
+          return true;
+        case UnsavedChangesChoice.discard:
+          await _discardDraft();
+          return true;
+        case UnsavedChangesChoice.cancel:
+        case null:
+          return false;
+      }
+    } finally {
+      _onProjectModalChanged(false);
+    }
+  }
+
+  Future<void> _home() async {
     if (busy || _projectModalClosed != null) return;
+    if (!await _confirmCloseDocument()) return;
+    if (!mounted) return;
+    await _editSession?.discard();
+    if (!mounted) return;
     setState(() {
       project = null;
       _documentId = null;
       _sourcePath = null;
       _editSession = null;
       _writeHint = null;
+      _hasUnsavedChanges = false;
+      _savingDocument = false;
     });
+  }
+
+  Future<void> _requestCloseWindow() async {
+    if (busy || _projectModalClosed != null) return;
+    if (!await _confirmCloseDocument()) return;
+    if (!mounted) return;
+    await closeNativeWindow();
   }
 
   @override
@@ -620,6 +745,9 @@ class _ProjectHomeState extends State<ProjectHome> {
               writeHint: _writeHint,
               onTaskChange: _editSession == null ? null : _saveTask,
               onResourceChange: _editSession == null ? null : _saveResource,
+              onSaveDocument: _editSession == null ? null : _commitDocument,
+              onCloseWindow: _requestCloseWindow,
+              hasUnsavedChanges: _hasUnsavedChanges,
               onTaskDialogChanged: _onProjectModalChanged,
               showWindowControls: hasCustomWindowControls,
               themeMode: widget.themeMode,

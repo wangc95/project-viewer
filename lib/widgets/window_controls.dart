@@ -70,10 +70,26 @@ class _WindowFrameState extends State<WindowFrame> {
       children: [
         widget.child,
         if (!expanded) ...[
-          _resizeCorner('topLeft', Alignment.topLeft, SystemMouseCursors.resizeUpLeftDownRight),
-          _resizeCorner('topRight', Alignment.topRight, SystemMouseCursors.resizeUpRightDownLeft),
-          _resizeCorner('bottomLeft', Alignment.bottomLeft, SystemMouseCursors.resizeUpRightDownLeft),
-          _resizeCorner('bottomRight', Alignment.bottomRight, SystemMouseCursors.resizeUpLeftDownRight),
+          _resizeCorner(
+            'topLeft',
+            Alignment.topLeft,
+            SystemMouseCursors.resizeUpLeftDownRight,
+          ),
+          _resizeCorner(
+            'topRight',
+            Alignment.topRight,
+            SystemMouseCursors.resizeUpRightDownLeft,
+          ),
+          _resizeCorner(
+            'bottomLeft',
+            Alignment.bottomLeft,
+            SystemMouseCursors.resizeUpRightDownLeft,
+          ),
+          _resizeCorner(
+            'bottomRight',
+            Alignment.bottomRight,
+            SystemMouseCursors.resizeUpLeftDownRight,
+          ),
         ],
       ],
     );
@@ -85,25 +101,30 @@ class _WindowFrameState extends State<WindowFrame> {
         : content;
   }
 
-  Widget _resizeCorner(String corner, Alignment alignment, MouseCursor cursor) =>
-      Align(
-        alignment: alignment,
-        child: MouseRegion(
-          cursor: cursor,
-          child: Listener(
-            key: ValueKey('window-resize-$corner'),
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (event) {
-              if (event.buttons == kPrimaryMouseButton) {
-                unawaited(_windowChannel
-                    .invokeMethod<void>('startResize', corner)
-                    .catchError((_) {}));
-              }
-            },
-            child: const SizedBox(width: 20, height: 20),
-          ),
-        ),
-      );
+  Widget _resizeCorner(
+    String corner,
+    Alignment alignment,
+    MouseCursor cursor,
+  ) => Align(
+    alignment: alignment,
+    child: MouseRegion(
+      cursor: cursor,
+      child: Listener(
+        key: ValueKey('window-resize-$corner'),
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) {
+          if (event.buttons == kPrimaryMouseButton) {
+            unawaited(
+              _windowChannel
+                  .invokeMethod<void>('startResize', corner)
+                  .catchError((_) {}),
+            );
+          }
+        },
+        child: const SizedBox(width: 20, height: 20),
+      ),
+    ),
+  );
 }
 
 /// Makes an existing app header draggable without adding a second title bar.
@@ -123,7 +144,9 @@ class WindowDragRegion extends StatelessWidget {
 
 /// Compact minimize, maximize/restore and close controls for an app header.
 class WindowControls extends StatefulWidget {
-  const WindowControls({super.key});
+  const WindowControls({super.key, this.onClose});
+
+  final VoidCallback? onClose;
 
   @override
   State<WindowControls> createState() => _WindowControlsState();
@@ -178,10 +201,18 @@ class _WindowControlsState extends State<WindowControls> {
         label: '关闭',
         icon: Icons.close_rounded,
         close: true,
-        onPressed: () => _invokeWindowMethod('close'),
+        onPressed: widget.onClose ?? () => _invokeWindowMethod('close'),
       ),
     ],
   );
+}
+
+Future<void> closeNativeWindow() async {
+  try {
+    await _windowChannel.invokeMethod<void>('close');
+  } catch (_) {
+    // Window channels are unavailable in tests and unsupported runners.
+  }
 }
 
 void _invokeWindowMethod(String method) {

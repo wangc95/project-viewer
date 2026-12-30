@@ -118,11 +118,12 @@ class LensButton extends StatelessWidget {
     this.quiet = false,
     this.color,
     this.height = 32,
+    this.loading = false,
   });
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
-  final bool primary, quiet;
+  final bool primary, quiet, loading;
   final Color? color;
   final double height;
   @override
@@ -153,8 +154,20 @@ class LensButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) Icon(icon, size: 16),
-          if (icon != null && label.isNotEmpty) const SizedBox(width: 6),
+          if (loading)
+            SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: primary
+                    ? Colors.white.withValues(alpha: .9)
+                    : LensColors.of(context).text,
+              ),
+            )
+          else if (icon != null)
+            Icon(icon, size: 16),
+          if ((loading || icon != null) && label.isNotEmpty)
+            const SizedBox(width: 6),
           if (label.isNotEmpty) Text(label),
         ],
       ),

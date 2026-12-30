@@ -900,7 +900,7 @@ class _TaskColorDialogState extends State<_TaskColorDialog> {
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           Text(
-            '${widget.task.name} · 保存将替换原 MPP 文件「${widget.fileName}」',
+            '${widget.task.name} · 修改将缓存到临时文件，点击顶栏“保存”后才会替换「${widget.fileName}」',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: colors.muted),
