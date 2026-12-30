@@ -595,7 +595,7 @@ class _ProjectHomeState extends State<ProjectHome> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           project = result.project;
-          _hasUnsavedChanges = true;
+          _hasUnsavedChanges = session.hasUnsavedChanges;
         });
       }
       return result;

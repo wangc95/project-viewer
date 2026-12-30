@@ -16,10 +16,20 @@ class ProjectEditPreviewException implements Exception {
 ///
 /// The result is a UI preview; the native writer still produces the verified
 /// document when the user saves.
-Project? applyTaskChangePreview(Project project, MppTaskChange change) {
+Project? applyTaskChangePreview(
+  Project project,
+  MppTaskChange change, {
+  int? previewUid,
+}) {
+  if (change.operation == MppTaskOperation.add) {
+    return _applyAddPreview(project, change, previewUid);
+  }
+  if (change.operation == MppTaskOperation.delete) {
+    return _applyDeletePreview(project, change);
+  }
   if (change.operation != MppTaskOperation.edit ||
       change.uid == null ||
-      change.uid! <= 0 ||
+      change.uid == 0 ||
       !change.hasChanges ||
       change.parentUid != null ||
       change.resources != null ||
@@ -130,6 +140,189 @@ Project? applyTaskChangePreview(Project project, MppTaskChange change) {
   );
 }
 
+Project? _applyDeletePreview(Project project, MppTaskChange change) {
+  final uid = change.uid;
+  if (uid == null ||
+      uid == 0 ||
+      change.name != null ||
+      change.start != null ||
+      change.finish != null ||
+      change.progress != null ||
+      change.notes != null ||
+      change.fontColor != null ||
+      change.backgroundColor != null ||
+      change.parentUid != null ||
+      change.resources != null ||
+      change.predecessors != null ||
+      change.childUid != null ||
+      change.child != null ||
+      change.kind != null) {
+    return null;
+  }
+  final index = project.tasks.indexWhere((task) => task.uid == uid);
+  if (index < 0) return null;
+  final task = project.tasks[index];
+  if (task.summary ||
+      project.tasks.any((other) => other.parentUid == uid) ||
+      project.tasks.any(
+        (other) =>
+            other.uid != uid &&
+            other.links.any(
+              (link) => link.id == task.id || link.uid == task.uid,
+            ),
+      )) {
+    return null;
+  }
+  final tasks = [...project.tasks]..removeAt(index);
+  _rollUpAncestors(tasks, task.parentUid);
+  return Project(
+    name: project.name,
+    tasks: List.unmodifiable(tasks),
+    isDemo: project.isDemo,
+    sourceFormat: project.sourceFormat,
+    skippedTasks: project.skippedTasks,
+    mppFileType: project.mppFileType,
+    resources: project.resources,
+    taskReferences: List.unmodifiable([
+      for (final reference in project.taskReferences)
+        if (reference.uid != uid) reference,
+    ]),
+    hasTaskOptions: project.hasTaskOptions,
+    assignments: List.unmodifiable([
+      for (final assignment in project.assignments)
+        if (assignment.taskUid != uid) assignment,
+    ]),
+    minutesPerDay: project.minutesPerDay,
+    minutesPerWeek: project.minutesPerWeek,
+    currencySymbol: project.currencySymbol,
+  );
+}
+
+Project? _applyAddPreview(
+  Project project,
+  MppTaskChange change,
+  int? previewUid,
+) {
+  if (previewUid == null ||
+      previewUid >= 0 ||
+      change.uid != null ||
+      change.childUid != null ||
+      change.child != null ||
+      change.kind == MppTaskKind.summary ||
+      (change.parentUid != null && change.parentUid != 0) ||
+      (change.resources != null && change.resources!.isNotEmpty) ||
+      (change.predecessors != null && change.predecessors!.isNotEmpty)) {
+    return null;
+  }
+  final name = change.name;
+  if (name == null || name.trim().isEmpty || name.contains('\u0000')) {
+    throw const ProjectEditPreviewException('任务字段不符合 MPP 的日期、进度或文本限制。');
+  }
+  if ((change.notes ?? '').contains('\u0000')) {
+    throw const ProjectEditPreviewException('任务字段不符合 MPP 的日期、进度或文本限制。');
+  }
+  if (change.start == null ||
+      change.finish == null ||
+      change.progress == null) {
+    throw const ProjectEditPreviewException('任务字段不符合 MPP 的日期、进度或文本限制。');
+  }
+  final progress = change.progress!;
+  if (progress < 0 || progress > 100) {
+    throw const ProjectEditPreviewException('任务字段不符合 MPP 的日期、进度或文本限制。');
+  }
+  final start = _day(change.start)!;
+  final finish = _day(change.finish)!;
+  if (finish.isBefore(start)) {
+    throw const ProjectEditPreviewException('任务字段不符合 MPP 的日期、进度或文本限制。');
+  }
+  final fontColor = change.fontColor == null ? null : _color(change.fontColor!);
+  final backgroundColor = change.backgroundColor == null
+      ? null
+      : _color(change.backgroundColor!);
+  final nextId =
+      project.tasks.fold<int>(0, (max, task) => task.id > max ? task.id : max) +
+      1;
+  final task = ProjectTask(
+    id: nextId,
+    uid: previewUid,
+    name: name,
+    start: start,
+    finish: finish,
+    progress: progress,
+    level: 1,
+    notes: change.notes ?? '',
+    durationDays: _workingDays(start, finish).toDouble(),
+    dependencies: const [],
+    fontColor: fontColor,
+    backgroundColor: backgroundColor,
+  );
+  final references = [
+    ...project.taskReferences,
+    ProjectTaskReference(
+      uid: previewUid,
+      id: nextId,
+      name: name,
+      parentUid: 0,
+      summary: false,
+    ),
+  ];
+  return Project(
+    name: project.name,
+    tasks: List.unmodifiable([...project.tasks, task]),
+    isDemo: project.isDemo,
+    sourceFormat: project.sourceFormat,
+    skippedTasks: project.skippedTasks,
+    mppFileType: project.mppFileType,
+    resources: project.resources,
+    taskReferences: List.unmodifiable(references),
+    hasTaskOptions: project.hasTaskOptions,
+    assignments: project.assignments,
+    minutesPerDay: project.minutesPerDay,
+    minutesPerWeek: project.minutesPerWeek,
+    currencySymbol: project.currencySymbol,
+  );
+}
+
+/// Replaces temporary preview task UIDs in a change map with the UIDs assigned
+/// by the native writer once pending adds have been flushed.
+Map<String, Object> translateTaskChangeUids(
+  Map<String, Object> change,
+  Map<int, int> uids,
+) {
+  if (uids.isEmpty) return change;
+  final result = Map<String, Object>.of(change);
+  for (final key in const ['uid', 'parentUid', 'childUid']) {
+    final value = result[key];
+    if (value is int && uids.containsKey(value)) result[key] = uids[value]!;
+  }
+  final predecessors = result['predecessors'];
+  if (predecessors is List) {
+    result['predecessors'] = [
+      for (final item in predecessors)
+        if (item is Map) _translateNestedMap(item, uids) else item,
+    ];
+  }
+  final child = result['child'];
+  if (child is Map) {
+    result['child'] = translateTaskChangeUids({
+      for (final entry in child.entries) '${entry.key}': entry.value as Object,
+    }, uids);
+  }
+  return result;
+}
+
+Map<String, Object> _translateNestedMap(
+  Map<dynamic, dynamic> item,
+  Map<int, int> uids,
+) {
+  final copy = <String, Object>{
+    for (final entry in item.entries) '${entry.key}': entry.value as Object,
+  };
+  final uid = copy['uid'];
+  if (uid is int && uids.containsKey(uid)) copy['uid'] = uids[uid]!;
+  return copy;
+}
+
 DateTime? _day(DateTime? value) =>
     value == null ? null : DateTime(value.year, value.month, value.day);
 
@@ -152,7 +345,10 @@ int _workingDays(DateTime start, DateTime finish) {
   return days == 0 ? 1 : days;
 }
 
-void _rollUpSummaries(List<ProjectTask> tasks, ProjectTask changed) {
+void _rollUpSummaries(List<ProjectTask> tasks, ProjectTask changed) =>
+    _rollUpAncestors(tasks, changed.parentUid);
+
+void _rollUpAncestors(List<ProjectTask> tasks, int? ancestorUid) {
   final byUid = <int, int>{};
   for (var i = 0; i < tasks.length; i++) {
     final uid = tasks[i].uid;
@@ -166,7 +362,7 @@ void _rollUpSummaries(List<ProjectTask> tasks, ProjectTask changed) {
     }
   }
   final visited = <int>{};
-  var parentUid = changed.parentUid;
+  var parentUid = ancestorUid;
   while (parentUid != null && parentUid > 0 && visited.add(parentUid)) {
     final parentIndex = byUid[parentUid];
     if (parentIndex == null) break;

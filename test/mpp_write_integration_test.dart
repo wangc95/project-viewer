@@ -484,6 +484,132 @@ void main() {
     skip: licensedSkip,
     timeout: const Timeout(Duration(minutes: 15)),
   );
+
+  test(
+    'quick add and edit stay pending and map the temporary UID on commit',
+    () async {
+      const name = 'baseline.mpp';
+      final temp = await _tempDirectory();
+      final file = await File('test/fixtures/mpp/$name')
+          .copy('${temp.path}/$name');
+      final original = await file.readAsBytes();
+      final project = await ProjectImporter.read(original, name);
+      final session = await MppEditSession.open(
+        file.path,
+        project,
+        sha256.convert(original).toString(),
+        configuration: licensedConfiguration,
+      );
+      final addedResult = await session.applyTask(
+        MppTaskChange(
+          operation: MppTaskOperation.add,
+          name: '新增任务',
+          start: DateTime(2026, 12, 8),
+          finish: DateTime(2026, 12, 9),
+          progress: 0,
+          notes: '待保存',
+        ),
+      );
+      final added = addedResult.project.tasks.last;
+      expect(added.name, '新增任务');
+      expect(added.uid, isNotNull);
+      expect(added.uid!, lessThan(0));
+      final editedResult = await session.applyTask(
+        MppTaskChange(
+          operation: MppTaskOperation.edit,
+          uid: added.uid,
+          name: '新增后改名',
+          notes: '已修改',
+        ),
+      );
+      expect(editedResult.project.tasks.last.name, '新增后改名');
+      expect(await file.readAsBytes(), original);
+      final pending = File('${_draftFile(file).path}.json');
+      expect(await pending.exists(), isTrue);
+
+      final committed = (await session.commit())!;
+      final bytes = await _expectSavedBytes(file, committed, original);
+      await _expectFiles(file);
+      final reopened = await ProjectImporter.read(bytes, name);
+      final saved = reopened.tasks.singleWhere((task) => task.name == '新增后改名');
+      expect(saved.uid, greaterThan(0));
+      expect(saved.notes, '已修改');
+      expect(
+        committed.project.tasks.any((task) => task.name == '新增后改名'),
+        isTrue,
+      );
+    },
+    skip: licensedSkip,
+    timeout: const Timeout(Duration(minutes: 15)),
+  );
+
+  test(
+    'quick delete stays pending and adding then deleting cancels out',
+    () async {
+      const name = 'baseline.mpp';
+      final temp = await _tempDirectory();
+      final file = await File('test/fixtures/mpp/$name')
+          .copy('${temp.path}/$name');
+      final original = await file.readAsBytes();
+      final project = await ProjectImporter.read(original, name);
+      final session = await MppEditSession.open(
+        file.path,
+        project,
+        sha256.convert(original).toString(),
+        configuration: licensedConfiguration,
+      );
+
+      final added = await session.applyTask(
+        MppTaskChange(
+          operation: MppTaskOperation.add,
+          name: '临时新增任务',
+          start: DateTime(2026, 12, 8),
+          finish: DateTime(2026, 12, 9),
+          progress: 0,
+        ),
+      );
+      final tempUid = added.project.tasks.last.uid!;
+      final cancelled = await session.applyTask(
+        MppTaskChange(operation: MppTaskOperation.delete, uid: tempUid),
+      );
+      expect(cancelled.project.tasks, hasLength(project.tasks.length));
+      expect(session.hasUnsavedChanges, isFalse);
+      expect(await file.readAsBytes(), original);
+      expect(await _draftFile(file).exists(), isFalse);
+      final pending = File('${_draftFile(file).path}.json');
+      expect(await pending.exists(), isFalse);
+      expect(await session.commit(), isNull);
+      await _expectFiles(file);
+
+      final referencedIds = {
+        for (final task in project.tasks)
+          for (final link in task.links) link.id,
+      };
+      final target = project.tasks.firstWhere(
+        (task) =>
+            !task.summary &&
+            task.uid != null &&
+            !referencedIds.contains(task.id),
+      );
+      final preview = await session.applyTask(
+        MppTaskChange(operation: MppTaskOperation.delete, uid: target.uid),
+      );
+      expect(
+        preview.project.tasks.any((task) => task.uid == target.uid),
+        isFalse,
+      );
+      expect(await file.readAsBytes(), original);
+      expect(session.hasUnsavedChanges, isTrue);
+      expect(await pending.exists(), isTrue);
+      final committed = (await session.commit())!;
+      final bytes = await _expectSavedBytes(file, committed, original);
+      await _expectFiles(file);
+      final reopened = await ProjectImporter.read(bytes, name);
+      expect(reopened.tasks.any((task) => task.uid == target.uid), isFalse);
+    },
+    skip: licensedSkip,
+    timeout: const Timeout(Duration(minutes: 15)),
+  );
 }
 
 String _fixturePath(String variable) {

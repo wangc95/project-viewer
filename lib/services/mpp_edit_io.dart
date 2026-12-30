@@ -103,6 +103,8 @@ class _LocalMppEditSession extends MppEditSession {
   Project? _draftProject;
   Project _committedProject, _currentProject;
   int? _draftSize;
+  int? _lastNativeUid;
+  final Map<int, int> _previewUidMap = {};
   final List<Map<String, Object>> _pendingChanges = [];
   bool _saving = false, _needsReopen = false;
 
@@ -120,25 +122,85 @@ class _LocalMppEditSession extends MppEditSession {
   @override
   bool get hasUnsavedChanges => _pendingChanges.isNotEmpty || _draftSha != null;
 
+  int _nextPreviewUid() {
+    final used = {for (final task in _currentProject.tasks) task.uid};
+    var uid = -1;
+    while (used.contains(uid) || _previewUidMap.containsKey(uid)) {
+      uid--;
+    }
+    return uid;
+  }
+
+  Map<String, Object> _nativePayload(Map<String, Object> change) {
+    final payload = <String, Object>{};
+    for (final entry in change.entries) {
+      if (entry.key.startsWith('__')) continue;
+      final value = entry.value;
+      if (entry.key == 'child' && value is Map) {
+        payload[entry.key] = _nativePayload({
+          for (final child in value.entries)
+            '${child.key}': child.value as Object,
+        });
+      } else {
+        payload[entry.key] = value;
+      }
+    }
+    return payload;
+  }
+
   @override
   Future<MppSaveResult> applyTask(MppTaskChange change) async {
     if (_needsReopen) throw _unconfirmedSave;
     if (_saving) throw const MppWriteException('正在保存，请稍候。');
+    final previewUid = change.operation == MppTaskOperation.add
+        ? _nextPreviewUid()
+        : null;
     final Project? preview;
     try {
-      preview = applyTaskChangePreview(_currentProject, change);
+      preview = applyTaskChangePreview(
+        _currentProject,
+        change,
+        previewUid: previewUid,
+      );
     } on ProjectEditPreviewException catch (error) {
       throw MppWriteException(error.message);
     }
     if (preview != null) {
       _saving = true;
       try {
-        _pendingChanges.add(change.toJson());
-        try {
-          await _persistPending();
-        } catch (_) {
-          _pendingChanges.removeLast();
-          rethrow;
+        final cancelsAddedTask =
+            change.operation == MppTaskOperation.delete &&
+            _pendingChanges.any(
+              (entry) =>
+                  entry['operation'] == 'add' &&
+                  entry['__previewUid'] == change.uid,
+            );
+        if (cancelsAddedTask) {
+          final removed = <Map<String, Object>>[];
+          _pendingChanges.removeWhere((entry) {
+            final match =
+                (entry['operation'] == 'add' &&
+                    entry['__previewUid'] == change.uid) ||
+                (entry['operation'] == 'edit' && entry['uid'] == change.uid);
+            if (match) removed.add(entry);
+            return match;
+          });
+          try {
+            await _persistPending();
+          } catch (_) {
+            _pendingChanges.addAll(removed);
+            rethrow;
+          }
+        } else {
+          final entry = change.toJson();
+          if (previewUid != null) entry['__previewUid'] = previewUid;
+          _pendingChanges.add(entry);
+          try {
+            await _persistPending();
+          } catch (_) {
+            _pendingChanges.removeLast();
+            rethrow;
+          }
         }
         _currentProject = preview;
         final size = _draftSize ?? await source.length();
@@ -150,7 +212,9 @@ class _LocalMppEditSession extends MppEditSession {
       }
     }
     await _flushPending();
-    return _stageNative(change.toJson());
+    return _stageNative(
+      translateTaskChangeUids(change.toJson(), _previewUidMap),
+    );
   }
 
   @override
@@ -164,7 +228,9 @@ class _LocalMppEditSession extends MppEditSession {
   Future<MppSaveResult> save(MppTaskChange change) async {
     if (_needsReopen) throw _unconfirmedSave;
     await _flushPending();
-    return _stageNative(change.toJson());
+    return _stageNative(
+      translateTaskChangeUids(change.toJson(), _previewUidMap),
+    );
   }
 
   @override
@@ -207,23 +273,24 @@ class _LocalMppEditSession extends MppEditSession {
     // Collapse repeated edits to the same task so a batch of field/color
     // changes only rewrites and verifies the MPP once per task.
     final merged = <Map<String, Object>>[];
-    final byUid = <int, Map<String, Object>>{};
+    final editsByUid = <int, Map<String, Object>>{};
     for (final change in _pendingChanges) {
       final uid = change['uid'];
-      if (uid is! int) {
-        merged.add(change);
-        continue;
-      }
-      final existing = byUid[uid];
-      if (existing == null) {
-        final copy = Map<String, Object>.of(change);
-        byUid[uid] = copy;
-        merged.add(copy);
-      } else {
-        for (final entry in change.entries) {
-          if (entry.key == 'operation' || entry.key == 'uid') continue;
-          existing[entry.key] = entry.value;
+      if (change['operation'] == 'edit' && uid is int) {
+        final existing = editsByUid[uid];
+        if (existing == null) {
+          final copy = Map<String, Object>.of(change);
+          editsByUid[uid] = copy;
+          merged.add(copy);
+        } else {
+          for (final entry in change.entries) {
+            if (entry.key == 'operation' || entry.key == 'uid') continue;
+            existing[entry.key] = entry.value;
+          }
         }
+      } else {
+        merged.add(change);
+        if (uid is int) editsByUid.remove(uid);
       }
     }
     _pendingChanges
@@ -235,14 +302,27 @@ class _LocalMppEditSession extends MppEditSession {
       throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
     }
     while (_pendingChanges.isNotEmpty) {
-      await _stageNative(_pendingChanges.first);
+      final entry = _pendingChanges.first;
+      final previewUid = entry['__previewUid'];
+      final isAdd = entry['operation'] == 'add';
+      await _stageNative(
+        translateTaskChangeUids(_nativePayload(entry), _previewUidMap),
+        updateCurrent: false,
+      );
       _pendingChanges.removeAt(0);
+      if (isAdd && previewUid is int) {
+        final actualUid = _lastNativeUid;
+        if (actualUid != null && actualUid > 0) {
+          _previewUidMap[previewUid] = actualUid;
+        }
+      }
       try {
         await _persistPending();
       } on FileSystemException {
         throw const MppWriteException('无法访问原文件或写入临时文件，请检查文件夹的权限和可用空间。');
       }
     }
+    if (_draftProject case final project?) _currentProject = project;
   }
 
   Future<void> _checkSource() async {
@@ -253,7 +333,10 @@ class _LocalMppEditSession extends MppEditSession {
     }
   }
 
-  Future<MppSaveResult> _stageNative(Map<String, Object> change) async {
+  Future<MppSaveResult> _stageNative(
+    Map<String, Object> change, {
+    bool updateCurrent = true,
+  }) async {
     if (_needsReopen) throw _unconfirmedSave;
     if (_saving) throw const MppWriteException('正在保存，请稍候。');
     _saving = true;
@@ -293,7 +376,10 @@ class _LocalMppEditSession extends MppEditSession {
           _originalSha) {
         throw const MppWriteException('原文件已在外部修改，未覆盖。请重新打开项目后再编辑。');
       }
-      await request.writeAsString(jsonEncode(change), flush: true);
+      await request.writeAsString(
+        jsonEncode(_nativePayload(change)),
+        flush: true,
+      );
       final written = await _run(runtime, 'MppTaskWriter', [
         'prepare-verify',
         snapshot.path,
@@ -304,6 +390,7 @@ class _LocalMppEditSession extends MppEditSession {
       ], extraJar: _configuration.jarPath);
       final uid = _response(written)['uid'];
       if (uid is! int || uid <= 0) throw const FormatException();
+      _lastNativeUid = uid;
       final stagedDigest = await _fingerprint(staged);
       if (await response.length() > maxMppJsonBytes) {
         throw const MppWriteException('校验结果过大，未覆盖原文件。');
@@ -319,7 +406,7 @@ class _LocalMppEditSession extends MppEditSession {
       _draftSha = stagedDigest;
       _draftProject = updated;
       _draftSize = size;
-      _currentProject = updated;
+      if (updateCurrent) _currentProject = updated;
       return MppSaveResult(project: updated, sizeBytes: size);
     } on ProjectImportException catch (error) {
       throw MppWriteException(error.message);
@@ -420,6 +507,8 @@ class _LocalMppEditSession extends MppEditSession {
       _draftSize = null;
       _committedProject = project;
       _currentProject = project;
+      _previewUidMap.clear();
+      _lastNativeUid = null;
       return MppSaveResult(project: project, sizeBytes: size);
     } on ProjectImportException catch (error) {
       if (committing) {
@@ -452,6 +541,8 @@ class _LocalMppEditSession extends MppEditSession {
     final draft = _draftFile;
     final pending = _pendingFile;
     _pendingChanges.clear();
+    _previewUidMap.clear();
+    _lastNativeUid = null;
     _draftSha = null;
     _draftProject = null;
     _draftSize = null;
