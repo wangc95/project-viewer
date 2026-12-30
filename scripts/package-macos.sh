@@ -91,7 +91,8 @@ cp "$ROOT/assets/examples/sample-project.xml" "$STAGE/Contents/Resources/sample-
 # seal. Apple Silicon refuses to launch Mach-O code without a valid signature,
 # so the new code is signed before the outer bundle seal is recomputed. Set
 # MACOS_SIGN_IDENTITY to a Developer ID for real distribution; without it the
-# build is ad-hoc signed and must be opened via right-click → Open.
+# build is ad-hoc signed and users must allow it via System Settings → Privacy &
+# Security → Open Anyway (right-click → Open no longer works since macOS 15).
 # Every variable next to a Chinese character must be brace-delimited: macOS
 # ships bash 3.2, which is not UTF-8 aware and would absorb the following
 # multibyte character into the variable name ("SIGN_IDENTITY）: unbound variable").
@@ -137,18 +138,29 @@ ZIP="$DIST/$NAME.zip"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$STAGE" "$ZIP"
 
-# Stage the disk image from a folder so the volume shows the app and a note.
+# Stage the disk image from a folder so the volume shows the app, an
+# Applications shortcut for drag-to-install, and a note.
 DMG_STAGE="$ROOT/build/dmg-$ARCH_NAME"
 rm -rf "$DMG_STAGE"
 mkdir -p "$DMG_STAGE"
 ditto "$STAGE" "$DMG_STAGE/ProjectViewer.app"
+ln -s /Applications "$DMG_STAGE/Applications"
 cat > "$DMG_STAGE/README.txt" <<EOF
 ProjectViewer ${VERSION} — macOS ${EXPECTED_SLICE} 桌面版
 
-将 ProjectViewer.app 拖入「应用程序」文件夹后即可运行。
+将 ProjectViewer.app 拖到本窗口中的「Applications / 应用程序」快捷方式上即可安装，
+不要直接从磁盘映像中启动。
+
 本包使用临时签名，未经过 Apple 公证。
-首次打开若提示「无法验证开发者」，请右键点击应用选择「打开」，
-或在终端执行：xattr -dr com.apple.quarantine /Applications/ProjectViewer.app
+首次打开时会提示「无法验证开发者」或「Apple 无法检查其是否包含恶意软件」：
+1. 点击「完成」（不要选择「移到废纸篓」）。
+2. 打开「系统设置」→「隐私与安全性」，在「安全性」区域点击「仍要打开」；
+   macOS 12 请打开「系统偏好设置」→「安全性与隐私」→「通用」→「仍要打开」。
+3. 按提示输入密码并确认，再次点击「打开」。
+之后即可从「应用程序」或启动台正常打开。
+若提示「已损坏，无法打开」，请在终端执行：
+xattr -dr com.apple.quarantine /Applications/ProjectViewer.app
+然后再从「应用程序」中打开。
 
 进入软件后点击「查看示例项目」体验甘特图和任务表。
 支持直接打开 MPP / MPT 及 XML（MSPDI），MPP 使用内置 MPXJ 和 Java 本地解析。

@@ -42,7 +42,7 @@ FLUTTER_XCODE_ARCHS=arm64 flutter build macos --release   # 或 x86_64
 ./scripts/package-macos.sh
 ```
 
-`scripts/package-macos.sh` 会校验应用与内置 Java 运行时架构一致、重新做临时签名（Apple Silicon 上未签名的程序无法启动）、跑一次解析器冒烟测试，再输出 `.dmg`、`.zip` 与 `SHA256SUMS-macos-<arch>.txt`。若已配置 Apple Developer ID，可设置 `MACOS_SIGN_IDENTITY` 进行正式签名；当前流程不做公证，首次打开需右键选择「打开」。
+`scripts/package-macos.sh` 会校验应用与内置 Java 运行时架构一致、重新做临时签名（Apple Silicon 上未签名的程序无法启动）、跑一次解析器冒烟测试，再输出包含「应用程序」快捷方式的 `.dmg`、`.zip` 与 `SHA256SUMS-macos-<arch>.txt`。若已配置 Apple Developer ID，可设置 `MACOS_SIGN_IDENTITY` 进行正式签名；当前流程不做公证，用户首次打开需点击拦截提示中的「完成」，再到「系统设置 → 隐私与安全性 → 仍要打开」放行（macOS 12 为「系统偏好设置 → 安全性与隐私 → 通用 → 仍要打开」）；若提示「已损坏」，可执行 `xattr -dr com.apple.quarantine /Applications/ProjectViewer.app` 后重试。
 
 桌面版启动后会在后台检查本仓库的最新正式 Release，也可点击欢迎页底部版本号旁的「检查更新」。发现更高版本时会弹出更新提示，显示当前版本、新版本号与该 Release 的更新说明，并提供「忽略本次更新」和「下载更新」两个选择：忽略后本次会话与之后的启动都不再自动提示该版本，直到出现更高的版本；下载后取回当前平台与安装方式对应的包，验证 Release 中的 SHA-256 校验值，再安装并重启。弹窗内会显示下载进度，关闭弹窗后下载仍在后台继续，欢迎页底部的按钮也会同步显示进度。系统安装版需要确认管理员授权，便携版需要对应用目录及其父目录有写权限。更新失败可在弹窗内重试，便携版目录替换失败会恢复备份。浏览器版不提供自动安装。
 
